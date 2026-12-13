@@ -49,7 +49,7 @@ Neostandard via ESLint 9. The pre-commit hook runs `lint-staged`, which applies 
 pnpm validate
 ```
 
-Runs typecheck (`pnpm build`) followed by lint. This is the full CI gate.
+Runs typecheck (`pnpm build`) followed by lint. This is the quick local gate, not all of CI: `pnpm ci:local` mirrors GitHub CI (banned patterns, bundle size, API review, unit, contract, integration, visual and E2E tests) and needs `pnpm db:up` first.
 
 ## All Root Scripts
 
