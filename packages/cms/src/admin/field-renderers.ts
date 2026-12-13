@@ -257,9 +257,11 @@ function renderBlocksField (f: FieldConfig, value: string): string {
     const def = blockDefs.find(b => b.slug === block.blockType)
     if (!def) return ''
     const legend = def.labels?.singular ?? def.slug
+    // Named under the blocks field so they never post as a collection field; the hidden
+    // JSON input is what saves, and blocks-client keys it by the last name segment.
     const fieldInputs = def.fields.map(child => {
       const childVal = block[child.name] ?? ''
-      return renderFieldInput(child, childVal)
+      return renderFieldInput({ ...child, name: `${f.name}[${i}][${child.name}]` }, childVal)
     }).join('\n')
     return '<fieldset class="blocks-item" data-block-index="' + i + '" data-block-type="' + escapeHtml(block.blockType ?? '') + '"><legend>' + escapeHtml(legend) + '</legend>' + fieldInputs + '<button type="button" class="blocks-remove">Remove</button></fieldset>'
   }).join('\n')
