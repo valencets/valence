@@ -183,6 +183,20 @@ describe('createBodyLimitMiddleware', () => {
     expect(JSON.parse(res.written)).toEqual({ error: 'Request entity too large' })
   })
 
+  it('closes the connection on a 413 so Node stops reading the rest of the body', async () => {
+    const middleware = createBodyLimitMiddleware()
+    const next = vi.fn(async () => {})
+    const res = stubRes()
+
+    await middleware(
+      stubReq({ method: 'POST', contentType: 'application/json', contentLength: 200_000 }),
+      res, stubCtx(), next
+    )
+
+    expect(res.statusCode).toBe(413)
+    expect(res.headers.connection).toBe('close')
+  })
+
   it('allows POST with Content-Length under json limit', async () => {
     const middleware = createBodyLimitMiddleware()
     const next = vi.fn(async () => {})
