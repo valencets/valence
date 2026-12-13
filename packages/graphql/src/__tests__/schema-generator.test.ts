@@ -311,6 +311,55 @@ describe('generateGraphQLSchema', () => {
     })
   })
 
+  describe('generated type names (#397)', () => {
+    const orders: CollectionConfig = {
+      slug: 'orders',
+      timestamps: false,
+      fields: [
+        { type: 'select', name: 'status', options: [{ label: 'Open', value: 'open' }, { label: 'Shipped', value: 'shipped' }] },
+        { type: 'group', name: 'meta', fields: [{ type: 'text', name: 'carrier' }] }
+      ]
+    }
+    const pages: CollectionConfig = {
+      slug: 'pages',
+      timestamps: false,
+      fields: [
+        { type: 'select', name: 'status', options: [{ label: 'Live', value: 'live' }] },
+        { type: 'group', name: 'meta', fields: [{ type: 'number', name: 'weight' }] }
+      ]
+    }
+
+    function enumValues (schema: ReturnType<typeof generateGraphQLSchema>, typeName: string, field: string): readonly string[] {
+      const type = schema.getType(typeName) as GraphQLObjectType
+      const fieldType = type.getFields()[field]?.type as { getValues?: () => readonly { name: string }[] }
+      return (fieldType.getValues?.() ?? []).map(v => v.name)
+    }
+
+    it('gives each collection its own enum for a select field with the same name', () => {
+      const schema = generateGraphQLSchema([orders, pages])
+      expect(enumValues(schema, 'Order', 'status')).toEqual(['open', 'shipped'])
+      expect(enumValues(schema, 'Page', 'status')).toEqual(['live'])
+    })
+
+    it('gives each collection its own group type for a group field with the same name', () => {
+      const schema = generateGraphQLSchema([orders, pages])
+      const orderMeta = (schema.getType('Order') as GraphQLObjectType).getFields()['meta']?.type as GraphQLObjectType
+      const pageMeta = (schema.getType('Page') as GraphQLObjectType).getFields()['meta']?.type as GraphQLObjectType
+      expect(Object.keys(orderMeta.getFields())).toEqual(['carrier'])
+      expect(Object.keys(pageMeta.getFields())).toEqual(['weight'])
+    })
+
+    it('builds a valid schema when two collections share a blocks field and block slug', () => {
+      const withBlocks = (slug: string, field: string): CollectionConfig => ({
+        slug,
+        timestamps: false,
+        fields: [{ type: 'blocks', name: 'layout', blocks: [{ slug: 'hero', fields: [{ type: 'text', name: field }] }] }]
+      })
+      const schema = generateGraphQLSchema([withBlocks('orders', 'heading'), withBlocks('pages', 'title')])
+      expect(validateSchema(schema)).toEqual([])
+    })
+  })
+
   describe('schema validation', () => {
     it('generated schema passes GraphQL validation', () => {
       const schema = generateGraphQLSchema([postsCollection, usersCollection])
