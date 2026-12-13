@@ -168,7 +168,7 @@ canDelete.value // true (editor + unpublished)
 
 ## Performance
 
-Benchmarked with tinybench (Node.js, single-threaded):
+Measured with Vitest bench (Node.js, single-threaded). Run `pnpm --filter @valencets/reactive bench` for numbers on your machine; they vary several times over between machines, so `pnpm test` checks work counts per operation instead of speed:
 
 | Operation | ops/sec |
 |-----------|---------|

@@ -156,7 +156,9 @@ GitHub Actions runs these jobs in order:
 
 ## Known Caveats
 
-- Integration and E2E tests need PostgreSQL on `localhost:55432` (`pnpm db:up`) and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` set to match.
+- Integration and E2E tests need PostgreSQL on `localhost:55432` (`pnpm db:up`) and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` set to match. Without those variables both suites use the `pnpm db:up` defaults; neither needs libpq tools such as `pg_isready` on the host.
+- Telemetry has its own integration suite: `pnpm --filter @valencets/telemetry test:integration`.
+- Unit tests make no wall-clock speed assertions, so they pass on a busy machine. Reactive throughput numbers are an opt-in run: `pnpm --filter @valencets/reactive bench`.
 - Visual baseline refreshes must be run from the Ubuntu parity path, for example:
 
 ```bash
