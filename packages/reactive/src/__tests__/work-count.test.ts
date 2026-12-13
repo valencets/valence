@@ -21,6 +21,20 @@ describe('work per operation', () => {
     expect(runs.effect).toBe(RUNS + 1)
   })
 
+  it('signal write with no subscribers allocates no notification set', () => {
+    const s = signal(0)
+    const NativeSet = globalThis.Set
+    const made = { n: 0 }
+    class CountingSet<T> extends NativeSet<T> {
+      constructor (items?: Iterable<T> | null) { super(items); made.n++ }
+    }
+    globalThis.Set = CountingSet
+    for (let i = 0; i < RUNS; i++) s.value = s.peek() + 1
+    globalThis.Set = NativeSet
+    expect(s.value).toBe(RUNS)
+    expect(made.n).toBe(0)
+  })
+
   it('computed read (cached) never re-evaluates while its source is unchanged', () => {
     const s = signal(1)
     const evals = { n: 0 }
