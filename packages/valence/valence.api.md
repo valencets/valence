@@ -10,7 +10,7 @@ import type { CollectionConfig } from '@valencets/cms';
 import type { DbPool } from '@valencets/db';
 import { field } from '@valencets/cms';
 import { global as global_2 } from '@valencets/cms';
-import { IncomingMessage } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import type { Result } from '@valencets/resultkit';
 import { ResultAsync } from '@valencets/resultkit';
 import type { Server } from 'node:http';
@@ -58,7 +58,7 @@ export interface ActionResult {
 export function buildGeneratedRouteMap(routes: readonly GeneratedRoute[], projectDir: string, storeHydrator?: StoreHydrator): Map<string, Map<string, RouteHandler>>;
 
 // @public (undocumented)
-export function buildUserRouteMap(routes: readonly RouteConfig[] | undefined, projectDir: string, pool: DbPool, cms: CmsInstance, storeHydrator?: StoreHydrator): Map<string, Map<string, RouteHandler>>;
+export function buildUserRouteMap(routes: readonly RouteConfig[] | undefined, projectDir: string, pool: DbPool, cms: CmsInstance, storeHydrator?: StoreHydrator, options?: UserRouteOptions): Map<string, Map<string, RouteHandler>>;
 
 export { collection }
 
@@ -69,6 +69,9 @@ export interface ConfigError {
     // (undocumented)
     readonly message: string;
 }
+
+// @public (undocumented)
+export const DEFAULT_ACTION_MAX_BODY_BYTES = 1048576;
 
 // @public (undocumented)
 export function defineConfig(config: ValenceConfig): Result<ResolvedValenceConfig, ConfigError>;
@@ -172,8 +175,28 @@ export interface OnServerContext {
     readonly server: Server;
 }
 
+// @public
+export function readActionBody(req: IncomingMessage, maxBytes?: number): Promise<Result<string, RequestBodyError>>;
+
+// @public
+export function readRequestBody(req: IncomingMessage, maxBytes?: number): Promise<string>;
+
 // @public (undocumented)
-export function readRequestBody(req: IncomingMessage): Promise<string>;
+export interface RequestBodyError {
+    // (undocumented)
+    readonly code: RequestBodyErrorCode;
+    // (undocumented)
+    readonly message: string;
+}
+
+// @public (undocumented)
+export const RequestBodyErrorCode: Readonly<{
+    readonly TOO_LARGE: "TOO_LARGE";
+    readonly STREAM_ERROR: "STREAM_ERROR";
+}>;
+
+// @public (undocumented)
+export type RequestBodyErrorCode = typeof RequestBodyErrorCode[keyof typeof RequestBodyErrorCode];
 
 // @public (undocumented)
 export interface ResolvedValenceConfig {
@@ -274,6 +297,11 @@ export interface StoreWiringOptions {
     readonly pool?: StorePool;
     readonly secret?: string;
     readonly validateCmsSession?: (sessionId: string) => Promise<string | null>;
+}
+
+// @public (undocumented)
+export interface UserRouteOptions {
+    readonly maxBodyBytes?: number | undefined;
 }
 
 // @public (undocumented)
