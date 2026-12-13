@@ -1,4 +1,4 @@
-import type { IncomingMessage } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ResultAsync, ok, err, errAsync } from '@valencets/resultkit'
 import type { Result } from '@valencets/resultkit'
 import { CmsErrorCode } from '../schema/types.js'
@@ -81,4 +81,12 @@ export function readStringBody (req: IncomingMessage, maxBytes: number = MAX_BOD
 /** HTTP status for a failed body read: 413 when it was too large, else 400. */
 export function bodyErrorStatus (error: CmsError): number {
   return error.code === CmsErrorCode.PAYLOAD_TOO_LARGE ? 413 : 400
+}
+
+/**
+ * Sets Connection: close when the body was too large, so Node stops reading
+ * and discarding the rest of it after the 413. Call before writeHead.
+ */
+export function closeIfTooLarge (res: ServerResponse, error: CmsError): void {
+  if (error.code === CmsErrorCode.PAYLOAD_TOO_LARGE) res.setHeader('Connection', 'close')
 }
