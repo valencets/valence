@@ -342,6 +342,33 @@ describe('recursion guard', () => {
     // Values stabilized at some point under the depth limit
     expect(a.peek()).toBeGreaterThan(0)
   })
+
+  it('stops a signal cycle started by a write after setup, with a warning (#383)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const x = signal(0)
+    const y = signal(0)
+    // Bounded at 10_000 so a missing guard fails the assertions instead of hanging the run
+    const d1 = effect(() => { if (x.value < 10_000) y.value = x.value + 1 })
+    const d2 = effect(() => { if (y.value < 10_000) x.value = y.value + 1 })
+    warn.mockClear()
+
+    x.value = 100
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('maximum notify depth exceeded'))
+    expect(x.peek()).toBeLessThan(10_000)
+
+    // The guard must leave the queue usable: a later, unrelated write still notifies
+    const z = signal(0)
+    const seen: number[] = []
+    const d3 = effect(() => { seen.push(z.value) })
+    z.value = 1
+    expect(seen).toEqual([0, 1])
+
+    d1()
+    d2()
+    d3()
+    warn.mockRestore()
+  })
 })
 
 describe('computed conditional deps (C2 fix)', () => {
