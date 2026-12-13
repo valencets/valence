@@ -144,6 +144,11 @@ const safeExecSync = fromThrowable(
   () => null
 )
 
+const safeExecSyncInherit = fromThrowable(
+  (cmd: string, cwd: string) => { execSync(cmd, { cwd, stdio: 'inherit' }) },
+  () => null
+)
+
 function exec (cmd: string, cwd: string, env?: Readonly<{ [key: string]: string }>): boolean {
   return safeExecSync(cmd, cwd, env).isOk()
 }
@@ -208,7 +213,7 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
   }
 
   const cliDir = dirname(fileURLToPath(import.meta.url))
-  const cliPkg = JSON.parse(readFileSync(join(cliDir, '..', 'package.json'), 'utf-8')) as { version: string, dependencies?: { [name: string]: string } }
+  const cliPkg = JSON.parse(readFileSync(join(cliDir, '..', 'package.json'), 'utf-8')) as { version: string, dependencies?: { [name: string]: string }, devDependencies?: { [name: string]: string } }
 
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: projectName,
@@ -226,6 +231,8 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
       ...extraDeps
     },
     devDependencies: {
+      // valence.config.ts reads process.env; without Node types tsc fails.
+      '@types/node': cliPkg.devDependencies?.['@types/node'] ?? '^25.4.0',
       typescript: '^5.9.3'
     }
   }, null, 2) + '\n')
@@ -246,7 +253,10 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
       outDir: 'dist',
       rootDir: '.',
       declaration: true,
-      sourceMap: true
+      sourceMap: true,
+      types: ['node'],
+      // Type errors inside dependencies' .d.ts files are not the user's to fix.
+      skipLibCheck: true
     },
     include: ['*.ts', 'collections/**/*.ts']
   }, null, 2) + '\n')
@@ -1190,7 +1200,8 @@ async function runUserCreate (): Promise<void> {
 async function runBuild (): Promise<void> {
   log('Building for production...')
   const pm = detectPackageManager()
-  const ok = exec(`${pm} exec tsc`, process.cwd())
+  // stdio inherit: the compiler's own messages are the "errors above".
+  const ok = safeExecSyncInherit(`${pm} exec tsc`, process.cwd()).isOk()
   if (!ok) {
     console.error('Build failed — TypeScript compilation errors above.')
     process.exit(1)
