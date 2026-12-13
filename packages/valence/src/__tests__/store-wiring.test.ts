@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { field } from '@valencets/store'
 import type { StoreInput } from '@valencets/store'
-import { registerStoreRoutesOnServer } from '../store-wiring.js'
+import { registerStoreRoutesOnServer, createLateStoreReader } from '../store-wiring.js'
 import type { RouteHandler } from '../define-config.js'
 
 interface CapturedResponse {
@@ -597,6 +597,34 @@ describe('hydrator surface for fragment pages and custom routes', () => {
     expect(await hydrator.readState('nope', pageReq(''), mockRes())).toBeNull()
     // anonymous caller on a user-scoped store
     expect(await hydrator.readState('counter', pageReq(''), mockRes())).toBeNull()
+  })
+})
+
+describe('createLateStoreReader for onServer routes', () => {
+  const SECRET = 'wiring-test-secret'
+
+  it('answers null before the stores are wired', async () => {
+    const reader = createLateStoreReader()
+    expect(await reader.read('counter', mockReq(), mockRes())).toBeNull()
+  })
+
+  it('forwards to the hydrator once attached', async () => {
+    const { mintSignedSessionId } = await import('../store-session.js')
+    const token = mintSignedSessionId(SECRET)
+    const reader = createLateStoreReader()
+    const { registerRoute, routes } = collectRoutes()
+    const hydrator = registerStoreRoutesOnServer([counterStore()], registerRoute, { secret: SECRET })
+    reader.attach(hydrator)
+
+    await postMutation(routes, 'counter', 'increment', '{"args":{"amount":3}}', `session_id=${token}`)
+    const state = await reader.read('counter', mockReq({ cookie: `session_id=${token}` }), mockRes())
+    expect(state?.count).toBe(3)
+  })
+
+  it('stays null when attached with no hydrator (app without stores)', async () => {
+    const reader = createLateStoreReader()
+    reader.attach(undefined)
+    expect(await reader.read('counter', mockReq(), mockRes())).toBeNull()
   })
 })
 

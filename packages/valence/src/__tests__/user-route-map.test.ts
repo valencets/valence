@@ -15,6 +15,7 @@ import { buildUserRouteMap } from '../route-generator.js'
 import type { RouteConfig, LoaderContext, LoaderResult, ActionContext, ActionResult } from '../define-config.js'
 import type { DbPool } from '@valencets/db'
 import type { CmsInstance } from '@valencets/cms'
+import type { StoreHydrator } from '../store-wiring.js'
 
 const makeRes = (): ServerResponse => {
   const res = {
@@ -339,5 +340,65 @@ describe('buildUserRouteMap', () => {
 
     expect(readFileSyncMock).toHaveBeenCalledWith('/project/src/pages/docs/history/ui/detail.html', 'utf-8')
     expect(res.end).toHaveBeenCalledWith(expect.stringContaining('history'))
+  })
+
+  describe('readStoreState on loader and action contexts', () => {
+    const makeHydrator = (state: Record<string, unknown> | null): StoreHydrator & { readState: ReturnType<typeof vi.fn> } => {
+      const hydrate = vi.fn(async (_req: IncomingMessage, _res: ServerResponse, html: string) => html)
+      return Object.assign(hydrate, { readState: vi.fn(async () => state) }) as unknown as StoreHydrator & { readState: ReturnType<typeof vi.fn> }
+    }
+
+    const streamReq = (body: string): IncomingMessage => {
+      const req = makeReq({ method: 'POST' })
+      Object.assign(req, {
+        on: (event: string, cb: (chunk?: Buffer) => void) => {
+          if (event === 'data') cb(Buffer.from(body))
+          if (event === 'end') cb()
+          return req
+        }
+      })
+      return req
+    }
+
+    it('lets a loader read store state for the current caller', async () => {
+      const hydrator = makeHydrator({ count: 2 })
+      const seen: unknown[] = []
+      const loader = async (ctx: LoaderContext): Promise<LoaderResult> => {
+        seen.push(await ctx.readStoreState('counter'))
+        return { data: {} }
+      }
+      const map = buildUserRouteMap([{ path: '/cart', loader }], '/nonexistent/fake/dir', pool, cms, hydrator)
+      const req = makeReq()
+      const res = makeRes()
+      await map.get('/cart')?.get('GET')?.(req, res, {})
+      expect(seen).toEqual([{ count: 2 }])
+      expect(hydrator.readState).toHaveBeenCalledWith('counter', req, res)
+    })
+
+    it('answers null in a loader when the app has no stores', async () => {
+      const seen: unknown[] = []
+      const loader = async (ctx: LoaderContext): Promise<LoaderResult> => {
+        seen.push(await ctx.readStoreState('counter'))
+        return { data: {} }
+      }
+      const map = buildUserRouteMap([{ path: '/cart', loader }], '/nonexistent/fake/dir', pool, cms)
+      await map.get('/cart')?.get('GET')?.(makeReq(), makeRes(), {})
+      expect(seen).toEqual([null])
+    })
+
+    it('lets an action read store state for the current caller', async () => {
+      const hydrator = makeHydrator({ count: 5 })
+      const seen: unknown[] = []
+      const action = async (ctx: ActionContext): Promise<ActionResult> => {
+        seen.push(await ctx.readStoreState('counter'))
+        return { redirect: '/done' }
+      }
+      const map = buildUserRouteMap([{ path: '/cart', action }], '/nonexistent/fake/dir', pool, cms, hydrator)
+      const req = streamReq('a=1')
+      const res = makeRes()
+      await map.get('/cart')?.get('POST')?.(req, res, {})
+      expect(seen).toEqual([{ count: 5 }])
+      expect(hydrator.readState).toHaveBeenCalledWith('counter', req, res)
+    })
   })
 })
