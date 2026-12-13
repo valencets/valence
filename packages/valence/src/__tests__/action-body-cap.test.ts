@@ -222,3 +222,17 @@ describe('action route body cap', () => {
     expect(action).not.toHaveBeenCalled()
   })
 })
+
+// Routes can await a session or database check before reading, so the client
+// may be gone before the reader attaches its listeners.
+describe('readActionBody after the client has already gone', () => {
+  it('settles on a request that is already destroyed', async () => {
+    const req = fakeReq()
+    Object.assign(req, { destroyed: true })
+    const outcome = await Promise.race([
+      readActionBody(req, 16).then(errorCode),
+      new Promise<string>((resolve) => { setTimeout(() => { resolve('hung') }, 500) })
+    ])
+    expect(outcome).toBe('STREAM_ERROR')
+  })
+})

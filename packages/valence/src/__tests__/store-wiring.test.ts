@@ -650,3 +650,24 @@ describe('cookie flags from the transport', () => {
     expect(plainRes._captured.headers['Set-Cookie']).not.toContain('Secure')
   })
 })
+
+describe('mutation body read after the client has already gone', () => {
+  it('answers 400 instead of waiting on a destroyed request', async () => {
+    const { registerRoute, routes } = collectRoutes()
+    registerStoreRoutesOnServer([counterStore()], registerRoute)
+    const handler = routes.get('POST /store/counter/:mutation')!
+    // A destroyed request emits no further events.
+    const req = Object.assign(new EventEmitter(), {
+      headers: { cookie: 'session_id=sess-a' },
+      method: 'POST',
+      destroyed: true
+    }) as unknown as IncomingMessage
+    const res = mockRes()
+    const outcome = await Promise.race([
+      handler(req, res, { mutation: 'increment' }).then(() => 'settled'),
+      new Promise<string>((resolve) => { setTimeout(() => { resolve('hung') }, 500) })
+    ])
+    expect(outcome).toBe('settled')
+    expect(res._captured.statusCode).toBe(400)
+  })
+})
