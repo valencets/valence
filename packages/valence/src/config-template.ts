@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+
 export interface ConfigTemplateOptions {
   readonly dbName: string
   readonly dbUser: string
@@ -91,11 +93,8 @@ export default defineConfig({
 `
 }
 
+// CMS_SECRET keys the HMAC on anonymous store sessions; Math.random is
+// predictable, so the secret comes from the CSPRNG.
 export function generateSecret (): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
-  let result = ''
-  for (let i = 0; i < 32; i++) {
-    result += chars[Math.floor(Math.random() * chars.length)]
-  }
-  return result
+  return randomBytes(32).toString('hex')
 }
