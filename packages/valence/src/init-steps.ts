@@ -43,7 +43,8 @@ export function askWithDefault (rl: PromptSource, question: string, fallback: st
       resolve(value)
     }
     rl.once('close', () => { settle(fallback) })
-    rl.question(`  ${question} (${fallback}): `).then(
+    const hint = fallback === '' ? '' : ` (${fallback})`
+    rl.question(`  ${question}${hint}: `).then(
       (answer) => { settle(answer.trim() === '' ? fallback : answer.trim()) },
       () => { settle(fallback) }
     )
@@ -166,7 +167,6 @@ export interface PromptQueue {
 export function createPromptQueue (input: LineSource, write: (prompt: string) => void): PromptQueue {
   const lines: string[] = []
   const waiters: Array<{ resolve: (value: string) => void; reject: (cause: Error) => void }> = []
-  const closeCallbacks: Array<() => void> = []
   let closed = false
 
   input.on('line', (line: string) => {
@@ -178,7 +178,6 @@ export function createPromptQueue (input: LineSource, write: (prompt: string) =>
   input.on('close', () => {
     closed = true
     for (const waiter of waiters.splice(0)) waiter.reject(new Error('input closed'))
-    for (const callback of closeCallbacks.splice(0)) callback()
   })
 
   return {
@@ -189,10 +188,10 @@ export function createPromptQueue (input: LineSource, write: (prompt: string) =>
       if (closed) return Promise.reject(new Error('input closed'))
       return new Promise((resolve, reject) => { waiters.push({ resolve, reject }) })
     },
-    once (event: string, fn: () => void): void {
-      if (event !== 'close' || closed) return
-      closeCallbacks.push(fn)
-    }
+    // EOF reaches askWithDefault as a rejected question, never as a
+    // 'close' callback: a line that already answered a question must win
+    // over a close that arrives before the answer's promise settles.
+    once (_event: string, _fn: () => void): void {}
   }
 }
 

@@ -26,6 +26,7 @@ import { regenerateFromConfig, ensureGeneratedModules } from './codegen/regenera
 import { startConfigWatcher } from './learn/watcher.js'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { scaffoldFsd } from './scaffold/fsd-scaffold.js'
+import { collectAdminAnswers, createMutableOutput, insertAdminUser } from './user-create.js'
 import { toDevDbConfig, ensureDevDatabase, ensureDatabase, EnsureDatabaseStatus } from './dev-database.js'
 
 const COMMANDS = {
@@ -131,11 +132,6 @@ function printUsage (): void {
 }
 
 // -- Prompt helpers --
-
-async function ask (rl: ReturnType<typeof createInterface>, question: string, fallback: string): Promise<string> {
-  const answer = await rl.question(`  ${question} (${fallback}): `)
-  return answer.trim() || fallback
-}
 
 const safeExecSync = fromThrowable(
   (cmd: string, cwd: string, env?: Readonly<{ [key: string]: string }>) => {
@@ -1164,40 +1160,36 @@ async function runMigrate (): Promise<void> {
 async function runUserCreate (): Promise<void> {
   const config = loadEnvConfig()
   if (!config) {
-    console.error('  Error: missing .env or database configuration.')
+    console.error('  Error: missing .env or database configuration. Run from your project root.')
     process.exit(1)
   }
 
-  const rl = createInterface({ input: stdin, output: stdout })
-  const email = await ask(rl, 'Email', 'admin@localhost')
-  const password = await ask(rl, 'Password', '')
-  const name = await ask(rl, 'Name', 'Admin')
-  if (rl) rl.close()
+  log(`Creating an admin user in database "${config.database}".`)
+  const output = createMutableOutput(stdout)
+  const rl = createInterface({ input: stdin, output: output.stream, terminal: stdin.isTTY === true })
+  const answers = await collectAdminAnswers(rl, (prompt) => { stdout.write(prompt) }, output.setMuted)
+  rl.close()
 
-  if (!password) {
+  if (!answers.password) {
     console.error('  Error: password is required.')
     process.exit(1)
   }
 
-  const pool = createPool(config)
-
   const { hashPassword } = await import('@valencets/cms')
-  const hashResult = await hashPassword(password)
+  const hashResult = await hashPassword(answers.password)
   if (hashResult.isErr()) {
-    await closePool(pool)
     console.error('  Error hashing password:', hashResult.error.message)
     process.exit(1)
   }
 
-  await ResultAsync.fromPromise(
-    pool.sql`
-      INSERT INTO "users" ("id", "email", "password_hash", "name", "role")
-      VALUES (gen_random_uuid(), ${email}, ${hashResult.value}, ${name}, 'admin')
-    `,
-    (e) => e
-  )
+  const pool = createPool(config)
+  const inserted = await insertAdminUser(pool, { email: answers.email, passwordHash: hashResult.value, name: answers.name })
   await closePool(pool)
-  log(`User "${email}" created.`)
+  if (inserted.isErr()) {
+    console.error(`  Error: could not create "${answers.email}" in "${config.database}": ${inserted.error.message}`)
+    process.exit(1)
+  }
+  log(`User "${answers.email}" created. Sign in at /admin.`)
 }
 
 // -- build --
