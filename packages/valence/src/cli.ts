@@ -56,6 +56,53 @@ export function normalizeRequestPathname (pathname: string): string {
   return stripTrailingSlash(pathname) ?? pathname
 }
 
+// Shown by `valence <command> --help`. Help must never run the command:
+// `init --help` used to scaffold a project in the current folder.
+const COMMAND_HELP: Record<Command, string> = {
+  init: `  Usage: valence init [name] [options]
+
+  Creates a project folder, installs dependencies, creates the database
+  and its _dev sibling, runs migrations and inserts a welcome post.
+
+  Options:
+    --yes, -y       Accept every default, ask nothing
+    --learn         Add the interactive tutorial (served at /_learn)
+    --no-install    Skip installing dependencies
+    --no-db         Skip creating the databases
+    --no-migrate    Skip migrations
+    --no-seed       Skip the welcome post
+    --no-git        Skip git init`,
+  dev: `  Usage: valence dev
+
+  Starts the development server on PORT (from .env) against the
+  <DB_NAME>_dev database (or DB_NAME_DEV), creating it if missing.`,
+  start: `  Usage: valence start
+
+  Starts the production server against DB_NAME. Set NODE_ENV=production.`,
+  migrate: `  Usage: valence migrate
+
+  Applies pending migrations from migrations/. Targets <DB_NAME>_dev
+  (or DB_NAME_DEV) unless NODE_ENV=production, then DB_NAME.`,
+  build: `  Usage: valence build
+
+  Type-checks the project with tsc.`,
+  'user:create': `  Usage: valence user:create
+
+  Creates an admin user. Asks for email, password and name; answers can
+  also be piped in, one per line. Targets <DB_NAME>_dev (or DB_NAME_DEV)
+  unless NODE_ENV=production, then DB_NAME.`,
+  learn: `  Usage: valence learn [--status | --off | --reset]
+
+  Shows or changes learn-mode tutorial progress.`,
+  'telemetry:aggregate': `  Usage: valence telemetry:aggregate
+
+  Rolls up today's analytics events into the dashboard summaries.`
+}
+
+function wantsHelp (args: ReadonlyArray<string>): boolean {
+  return args.includes('--help') || args.includes('-h')
+}
+
 export async function run (argv: ReadonlyArray<string>): Promise<void> {
   const command = argv[0] as Command | undefined
 
@@ -64,15 +111,22 @@ export async function run (argv: ReadonlyArray<string>): Promise<void> {
     return
   }
 
-  await commandMap[command](argv.slice(1))
+  const args = argv.slice(1)
+  if (wantsHelp(args)) {
+    console.log(`\n${COMMAND_HELP[command]}\n`)
+    return
+  }
+
+  await commandMap[command](args)
 }
 
 function printUsage (): void {
   console.log('\n  Usage: valence <command>\n')
   console.log('  Commands:')
   for (const [name, desc] of Object.entries(COMMANDS)) {
-    console.log(`    ${name.padEnd(14)} ${desc}`)
+    console.log(`    ${name.padEnd(20)} ${desc}`)
   }
+  console.log('\n  Run "valence <command> --help" for a command\'s options.')
   console.log()
 }
 
