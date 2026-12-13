@@ -135,6 +135,16 @@ describe('registerStoreRoutesOnServer', () => {
     expect(captured.statusCode).toBe(413)
   })
 
+  it('closes the connection on a 413', async () => {
+    const { registerRoute, routes } = collectRoutes()
+    registerStoreRoutesOnServer([counterStore()], registerRoute)
+
+    const huge = JSON.stringify({ args: { amount: 1 }, padding: 'x'.repeat(300_000) })
+    const captured = await postMutation(routes, 'counter', 'increment', huge)
+    expect(captured.statusCode).toBe(413)
+    expect(captured.headers.Connection).toBe('close')
+  })
+
   it('passes the configured pool through to mutation server fns', async () => {
     const query = vi.fn(async () => [{ price: 9.99 }])
     const { registerRoute, routes } = collectRoutes()
