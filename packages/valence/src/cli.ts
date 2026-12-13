@@ -1145,7 +1145,8 @@ async function runMigrate (): Promise<void> {
     process.exit(1)
   }
 
-  log('Connecting to database...')
+  // Dev and production use different databases; say which one this is.
+  log(`Migrating database "${config.database}" on ${config.host}:${config.port}${process.env.NODE_ENV === 'production' ? '' : ' (dev; set NODE_ENV=production for the production database)'}...`)
   const result = await runMigrationsForProject(process.cwd(), config)
   if (result) {
     log('Migrations complete.')
