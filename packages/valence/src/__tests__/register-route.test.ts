@@ -261,7 +261,9 @@ describe('exports from @valencets/valence', () => {
     const handler: import('../index.js').RouteHandler = vi.fn()
     expect(typeof handler).toBe('function')
     expect(typeof defineConfig).toBe('function')
-  })
+    // Cold import of the package index transforms the whole CLI graph and
+    // ran past the 5 s default under a parallel `pnpm test`.
+  }, 30_000)
 
   it('OnServerContext includes registerRoute in its type', () => {
     // Type-level test: if this compiles, registerRoute is on OnServerContext
