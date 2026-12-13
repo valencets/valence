@@ -124,7 +124,12 @@ async function resolveIdentity (
 
 function sendJson (res: ServerResponse, statusCode: number, payload: { readonly [key: string]: unknown }): void {
   const body = JSON.stringify(payload)
-  res.writeHead(statusCode, { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)) })
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json',
+    'Content-Length': String(Buffer.byteLength(body)),
+    // A 413 leaves the rest of the body unread; closing stops Node reading and discarding it.
+    ...(statusCode === 413 ? { Connection: 'close' } : {})
+  })
   res.end(body)
 }
 

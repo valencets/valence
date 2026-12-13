@@ -29,6 +29,7 @@ import { scaffoldFsd } from './scaffold/fsd-scaffold.js'
 import { collectAdminAnswers, createMutableOutput, insertAdminUser } from './user-create.js'
 import { toDevDbConfig, ensureDevDatabase, ensureDatabase, EnsureDatabaseStatus } from './dev-database.js'
 import { createLateStoreReader } from './late-store-reader.js'
+import { rejectDeclaredOversize } from './declared-body-limit.js'
 
 const COMMANDS = {
   init: 'Create a new Valence project',
@@ -683,17 +684,7 @@ async function runDev (): Promise<void> {
     }
 
     // Body-limit check for requests with Content-Length header
-    if (method === 'POST' || method === 'PATCH') {
-      const contentLength = req.headers['content-length']
-      if (contentLength !== undefined) {
-        const length = parseInt(contentLength, 10)
-        if (!Number.isNaN(length) && length > 10_485_760) {
-          res.writeHead(413, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: 'Request entity too large' }))
-          return
-        }
-      }
-    }
+    if (rejectDeclaredOversize(req, res)) return
 
     // Learn mode routes (before everything else)
     if (learnActive && learnSignals && currentLearnProgress) {
@@ -993,17 +984,7 @@ export async function runStart (): Promise<void> {
     }
 
     // Body-limit check for requests with Content-Length header
-    if (method === 'POST' || method === 'PATCH') {
-      const contentLength = req.headers['content-length']
-      if (contentLength !== undefined) {
-        const length = parseInt(contentLength, 10)
-        if (!Number.isNaN(length) && length > 10_485_760) {
-          res.writeHead(413, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: 'Request entity too large' }))
-          return
-        }
-      }
-    }
+    if (rejectDeclaredOversize(req, res)) return
 
     // Try custom registered routes (from onServer registerRoute calls)
     const customMatch = resolveCustomRoute(customRoutes, method, pathname)
