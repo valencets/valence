@@ -274,7 +274,8 @@ export function createRestRoutes (
           perPage,
           filters,
           whereClause: access.whereClause,
-          includeDrafts
+          // A read rule may open a collection to the public; drafts stay for signed-in users
+          includeDrafts: includeDrafts && user !== null
         })
         result.match(
           (docs) => {
@@ -320,7 +321,13 @@ export function createRestRoutes (
         if (!id) { sendErrorJson(res, 'Missing document ID', 400); return }
         const access = await checkAccess(col, 'read', req, user, res, id)
         if (!access.allowed) return
-        const result = await api.findByID({ collection: slug, id, whereClause: access.whereClause })
+        const wantsDrafts = parseUrlParams(req.url ?? '').get('draft') === 'true'
+        const result = await api.findByID({
+          collection: slug,
+          id,
+          whereClause: access.whereClause,
+          includeDrafts: wantsDrafts && user !== null
+        })
         result.match(
           (doc) => doc ? sendApiJson(res, doc as DocumentData) : sendErrorJson(res, 'Not found', 404),
           (err) => sendErrorJson(res, err.message, 500)
