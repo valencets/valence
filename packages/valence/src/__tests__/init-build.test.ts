@@ -45,3 +45,13 @@ describe('valence build', () => {
     expect(call?.[1]).toMatchObject({ stdio: 'inherit' })
   })
 })
+
+describe('scaffolded README', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('explains how to create the first admin user', async () => {
+    await run(['init', 'readme-app', '-y', '--no-install', '--no-db', '--no-migrate', '--no-git'])
+    const call = vi.mocked(writeFile).mock.calls.find(c => String(c[0]).endsWith('README.md'))
+    expect(String(call?.[1] ?? '')).toContain('user:create')
+  })
+})

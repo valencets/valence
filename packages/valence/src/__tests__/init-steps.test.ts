@@ -5,7 +5,9 @@ import {
   askWithDefault,
   confirmWithDefault,
   migrationTargets,
-  initSummary
+  initSummary,
+  detectInvokingPackageManager,
+  runScriptCommand
 } from '../init-steps.js'
 
 interface FakeReadline {
@@ -100,6 +102,39 @@ describe('initSummary', () => {
     expect(summary).not.toContain('Your project is ready')
     expect(summary).toContain('database creation failed')
     expect(summary).toContain('migrations failed')
+  })
+
+  it('tells the user how to create the first admin before pointing at /admin', () => {
+    const summary = initSummary('my-app', 3000, [], false, 'npm')
+    expect(summary).toContain('npm run user:create')
+    expect(summary.indexOf('user:create')).toBeLessThan(summary.indexOf('/admin'))
+  })
+
+  it('speaks the package manager that ran init', () => {
+    expect(initSummary('my-app', 3000, [], false, 'npm')).toContain('npm run dev')
+    expect(initSummary('my-app', 3000, [], false, 'npm')).not.toContain('pnpm dev')
+    expect(initSummary('my-app', 3000, [], false, 'pnpm')).toContain('pnpm dev')
+  })
+})
+
+describe('detectInvokingPackageManager', () => {
+  it('reads the package manager from npm_config_user_agent', () => {
+    expect(detectInvokingPackageManager('pnpm/10.30.3 npm/? node/v22.0.0 darwin arm64')).toBe('pnpm')
+    expect(detectInvokingPackageManager('yarn/1.22.22 npm/? node/v22.0.0 darwin arm64')).toBe('yarn')
+    expect(detectInvokingPackageManager('npm/11.0.0 node/v26.0.0 darwin arm64 workspaces/false')).toBe('npm')
+  })
+
+  it('falls back to npm, which ships with Node, when nothing says otherwise', () => {
+    expect(detectInvokingPackageManager(undefined)).toBe('npm')
+    expect(detectInvokingPackageManager('')).toBe('npm')
+  })
+})
+
+describe('runScriptCommand', () => {
+  it('uses "npm run" for npm and the bare form elsewhere', () => {
+    expect(runScriptCommand('npm', 'dev')).toBe('npm run dev')
+    expect(runScriptCommand('pnpm', 'dev')).toBe('pnpm dev')
+    expect(runScriptCommand('yarn', 'user:create')).toBe('yarn user:create')
   })
 })
 
