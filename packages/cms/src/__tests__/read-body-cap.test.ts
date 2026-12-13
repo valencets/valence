@@ -17,6 +17,7 @@ import type { CmsError } from '../schema/types.js'
 import { createRestRoutes } from '../api/rest-api.js'
 import { createAuthRoutes } from '../auth/auth-routes.js'
 import { createUploadHandler } from '../media/upload-handler.js'
+import { createAdminRoutes } from '../admin/admin-routes.js'
 import { createCollectionRegistry, createGlobalRegistry } from '../schema/registry.js'
 import { collection } from '../schema/collection.js'
 import { field } from '../schema/fields.js'
@@ -126,7 +127,7 @@ function captureRes (): { res: ServerResponse; captured: Captured } {
     headersSent: false,
     writableEnded: false,
     statusCode: 200,
-    setHeader: vi.fn(),
+    setHeader: vi.fn((name: string, value: string | number) => { captured.headers[name] = value }),
     writeHead: vi.fn((status: number, headers?: Record<string, string | number>) => {
       captured.status = status
       if (headers) Object.assign(captured.headers, headers)
@@ -308,5 +309,53 @@ describe('readRawBody after the client has already gone', () => {
       socket.end('POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabc')
     })
     expect(outcome).toBe(CmsErrorCode.INVALID_INPUT)
+  })
+})
+
+// Without Connection: close, Node keeps reading and discarding the rest of an
+// oversized upload after the 413 is sent.
+describe('413 answers close the connection', () => {
+  function adminRoutes (): ReturnType<typeof createAdminRoutes> {
+    const collections = createCollectionRegistry()
+    collections.register(collection({
+      slug: 'posts',
+      fields: [field.text({ name: 'title', required: true })],
+      versions: { drafts: true }
+    }))
+    return createAdminRoutes(makeMockPool([]), collections, { requireAuth: false })
+  }
+
+  const adminPosts = [
+    '/admin/login',
+    '/admin/posts/new',
+    '/admin/posts/:id/delete',
+    '/admin/posts/:id/unpublish',
+    '/admin/posts/bulk',
+    '/admin/posts/:id/edit',
+    '/admin/posts/:id/autosave'
+  ]
+
+  for (const path of adminPosts) {
+    it(`admin POST ${path}`, async () => {
+      const handler = adminRoutes().get(path)?.POST
+      expect(handler).toBeDefined()
+      const req = fakeReq({
+        'content-type': 'application/x-www-form-urlencoded',
+        'content-length': String(ONE_MB + 1)
+      }, 'POST', path.replace(':id', 'abc'))
+      const { res, captured } = captureRes()
+      await handler!(req, res, { id: 'abc' })
+      expect(captured.status).toBe(413)
+      expect(captured.headers.Connection).toBe('close')
+    })
+  }
+
+  it('media upload', async () => {
+    const handler = createUploadHandler('/tmp/valence-read-body-cap-never-written')
+    const req = fakeReq({ 'x-filename': 'a.jpg', 'content-length': String(10_485_761) }, 'POST', '/media/upload')
+    const { res, captured } = captureRes()
+    await handler(req, res)
+    expect(captured.status).toBe(413)
+    expect(captured.headers.Connection).toBe('close')
   })
 })
