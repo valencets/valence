@@ -246,3 +246,64 @@ describe('REST API draft query param', () => {
     })
   })
 })
+
+function setupPublicVersioned (poolReturn: readonly Record<string, string | number | null>[] = []) {
+  const pool = makeMockPool(poolReturn)
+  const collections = createCollectionRegistry()
+  const globals = createGlobalRegistry()
+  collections.register(collection({
+    slug: 'posts',
+    fields: [
+      field.text({ name: 'title', required: true })
+    ],
+    versions: { drafts: true },
+    access: { read: () => true }
+  }))
+  return { pool, collections, globals }
+}
+
+function makeAnonReq (method: string, url: string): IncomingMessage {
+  const req = makeMockReq(method, url)
+  req.headers = { 'content-type': 'application/json' }
+  return req
+}
+
+function sqlOf (pool: ReturnType<typeof makeMockPool>): string {
+  return (pool.sql as MockSql).unsafe.mock.calls.map((c) => c[0]).join(' ')
+}
+
+describe('REST API drafts are for signed-in users only', () => {
+  it('GET /api/posts/:id?draft=true returns a draft to a signed-in user', async () => {
+    const { pool, collections, globals } = setupVersioned([{ id: 'd1', title: 'Draft', _status: 'draft' }])
+    const handler = createRestRoutes(pool, collections, globals).get('/api/posts/:id')?.GET
+    const res = makeMockRes()
+    await handler!(makeMockReq('GET', '/api/posts/d1?draft=true'), res, { id: 'd1' })
+
+    expect(sqlOf(pool)).not.toContain("= 'published'")
+    expect(res.writeHead).toHaveBeenCalledWith(200, expect.any(Object))
+  })
+
+  it('GET /api/posts/:id stays published-only without ?draft=true', async () => {
+    const { pool, collections, globals } = setupVersioned([{ id: 'p1', title: 'Live', _status: 'published' }])
+    const handler = createRestRoutes(pool, collections, globals).get('/api/posts/:id')?.GET
+    await handler!(makeMockReq('GET', '/api/posts/p1'), makeMockRes(), { id: 'p1' })
+
+    expect(sqlOf(pool)).toContain("= 'published'")
+  })
+
+  it('GET /api/posts/:id?draft=true stays published-only for an anonymous caller', async () => {
+    const { pool, collections, globals } = setupPublicVersioned([])
+    const handler = createRestRoutes(pool, collections, globals).get('/api/posts/:id')?.GET
+    await handler!(makeAnonReq('GET', '/api/posts/d1?draft=true'), makeMockRes(), { id: 'd1' })
+
+    expect(sqlOf(pool)).toContain("= 'published'")
+  })
+
+  it('GET /api/posts?draft=true stays published-only for an anonymous caller', async () => {
+    const { pool, collections, globals } = setupPublicVersioned([])
+    const handler = createRestRoutes(pool, collections, globals).get('/api/posts')?.GET
+    await handler!(makeAnonReq('GET', '/api/posts?draft=true'), makeMockRes(), {})
+
+    expect(sqlOf(pool)).toContain("= 'published'")
+  })
+})
