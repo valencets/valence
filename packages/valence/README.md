@@ -199,7 +199,7 @@ Open `http://localhost:3000/admin` to sign in with the user from `user:create`. 
 - **Page routing**. `src/pages/` maps to URL paths. List + detail page templates scaffold per collection.
 - **Routes with loaders**. Define typed routes in config with `loader` functions that fetch data server-side and inject it into the page.
 - **Routes with actions**. Handle form submissions with `action` functions that return redirects or field-level errors.
-- **onServer hook**. Access the raw Node.js `http.Server`, database pool, CMS instance, and `registerRoute` for custom endpoints, WebSocket upgrade handlers, or middleware.
+- **onServer hook**. Access the raw Node.js `http.Server`, database pool, CMS instance, `registerRoute` for custom endpoints, WebSocket upgrade handlers, or middleware, and `readStoreState` to read a caller's store state inside those handlers (loaders and actions get `ctx.readStoreState` too).
 - **Typed route helpers**. Auto-generated route types with `extractParams` for type-safe URL building.
 - **View transitions**. Built-in view transition presets for smooth page navigation.
 

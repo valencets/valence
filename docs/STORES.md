@@ -250,12 +250,37 @@ Per store (except `page` scope):
 - `GET /store/:slug/hydration` — the hydration script tag for server
   templates that compose pages from fetched partials.
 
-The store wiring's hydrator also has `readState(slug, req, res)`, which
-resolves the same identity ladder the endpoints use and answers `null` for
-unknown stores or unauthorized callers. It is internal for now: `onServer`
-runs before the stores are wired and its context does not include the
-hydrator, so app routes cannot call it yet. Use `GET /store/:slug/state`
-from the page instead.
+Server code reads the same state with `readStoreState`, which resolves the
+identity ladder the endpoints use and answers `null` for unknown stores,
+unauthorized callers, or an app without stores. Loaders and actions get it
+bound to the current request; `onServer` gets a version that takes
+`(slug, req, res)` for use inside the handlers it registers. Stores are wired
+after `onServer` returns, so call it per request, not during `onServer`.
+
+```ts
+import { defineConfig } from '@valencets/valence'
+
+export default defineConfig({
+  db: { host: 'localhost', port: 5432, database: 'app', username: 'app', password: 'secret' },
+  server: { port: 3000 },
+  collections: [],
+  routes: [{
+    path: '/cart',
+    loader: async (ctx) => {
+      const cart = await ctx.readStoreState('cart')
+      const total = cart?.total
+      return { data: { total: typeof total === 'number' ? total : 0 } }
+    }
+  }],
+  onServer ({ registerRoute, readStoreState }) {
+    registerRoute('GET', '/cart.json', async (req, res) => {
+      const cart = await readStoreState('cart', req, res)
+      res.writeHead(cart === null ? 404 : 200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(cart))
+    })
+  }
+})
+```
 
 ## Session identity
 
