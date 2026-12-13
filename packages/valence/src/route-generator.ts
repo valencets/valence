@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CollectionConfig, CmsInstance } from '@valencets/cms'
 import type { DbPool } from '@valencets/db'
 import type { RouteConfig, RouteHandler, LoaderContext } from './define-config.js'
-import { sendHtml } from '@valencets/core/server'
+import { sendHtml, isFragmentRequest } from '@valencets/core/server'
 import { executeLoader, serializeLoaderData, injectLoaderData } from './loader.js'
 import type { StoreHydrator } from './store-wiring.js'
 import { executeAction, readRequestBody } from './action.js'
@@ -56,9 +56,6 @@ const listTemplatePath = (projectDir: string, slug: string): string =>
 const detailTemplatePath = (projectDir: string, slug: string): string =>
   join(projectDir, 'src', 'pages', slug, 'ui', 'detail.html')
 
-const isFragment = (req: IncomingMessage): boolean =>
-  req.headers['x-valence-fragment'] === 'true'
-
 function makeGeneratedHandler (route: GeneratedRoute, projectDir: string, storeHydrator?: StoreHydrator): RouteHandler {
   const templatePath = route.type === 'list'
     ? listTemplatePath(projectDir, route.collection)
@@ -72,7 +69,7 @@ function makeGeneratedHandler (route: GeneratedRoute, projectDir: string, storeH
       return
     }
 
-    const fragment = isFragment(req)
+    const fragment = isFragmentRequest(req)
     const body = JSON.stringify({
       collection: route.collection,
       type: route.type,
