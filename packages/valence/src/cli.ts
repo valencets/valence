@@ -14,7 +14,7 @@ import type { RestRouteEntry } from '@valencets/cms'
 import { readLearnProgress, writeLearnProgress, createInitialProgress } from './learn/index.js'
 import { log } from './cli-utils.js'
 import { generateConfigTemplate, generateSecret } from './config-template.js'
-import { parseInitFlags, askWithDefault, confirmWithDefault, migrationTargets, initSummary, createPromptQueue, scaffoldDependencies } from './init-steps.js'
+import { parseInitFlags, askWithDefault, confirmWithDefault, migrationTargets, initSummary, createPromptQueue, scaffoldDependencies, detectInvokingPackageManager, runScriptCommand } from './init-steps.js'
 import { landingPage } from './landing-page.js'
 import { loadEnvConfig, loadUserConfig, registerTsxLoader } from './config-loader.js'
 import type { RouteHandler } from './define-config.js'
@@ -193,6 +193,7 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
   if (rlRaw) rlRaw.close()
 
   const dbAnswers = { dbName, dbHost, dbPort, dbUser, dbPassword }
+  const pm = detectInvokingPackageManager(process.env.npm_config_user_agent)
   const failures: string[] = []
 
   const dir = join(process.cwd(), projectName)
@@ -291,11 +292,16 @@ Built with [Valence](https://valence.build).
 ## Development
 
 \`\`\`bash
-pnpm dev
+${runScriptCommand(pm, 'user:create')}   # once: the admin user you sign in with
+${runScriptCommand(pm, 'dev')}
 \`\`\`
 
 Site: http://localhost:${serverPort}
 Admin: http://localhost:${serverPort}/admin
+
+\`valence dev\`, \`valence migrate\` and \`valence user:create\` use the \`${dbName}_dev\` database
+(override with \`DB_NAME_DEV\` in \`.env\`). With \`NODE_ENV=production\` they use \`${dbName}\`,
+which is what \`${runScriptCommand(pm, 'start')}\` serves.
 `)
 
   await writeFile(join(dir, 'migrations', '001-init.sql'), `CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -482,8 +488,7 @@ CREATE TABLE IF NOT EXISTS "store_states" (
   }
 
   if (installDeps) {
-    log('Installing dependencies...')
-    const pm = detectPackageManager()
+    log(`Installing dependencies with ${pm}...`)
     if (!exec(`${pm} install`, dir)) {
       log('Warning: dependency install failed. Run it manually.')
       failures.push(`dependency install failed — run \`${pm} install\` in ${projectName}/`)
@@ -531,7 +536,7 @@ CREATE TABLE IF NOT EXISTS "store_states" (
     }
   }
 
-  console.log(initSummary(projectName, serverPort, failures, learnMode))
+  console.log(initSummary(projectName, serverPort, failures, learnMode, pm))
 }
 
 // -- dev --

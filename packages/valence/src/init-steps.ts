@@ -93,20 +93,47 @@ export function migrationTargets (answers: DbConnectionAnswers): readonly Migrat
   ]
 }
 
+export type PackageManager = 'npm' | 'pnpm' | 'yarn'
+
+const USER_AGENT_PREFIXES: ReadonlyArray<readonly [string, PackageManager]> = [
+  ['pnpm/', 'pnpm'],
+  ['yarn/', 'yarn']
+]
+
+/**
+ * `npx`, `pnpm dlx` and `yarn dlx` all set npm_config_user_agent. Init
+ * installs with, and its messages speak, whichever one the user ran —
+ * npm otherwise, because Node ships it and corepack is gone from Node 25.
+ */
+export function detectInvokingPackageManager (userAgent: string | undefined): PackageManager {
+  const agent = userAgent ?? ''
+  const match = USER_AGENT_PREFIXES.find(([prefix]) => agent.startsWith(prefix))
+  return match?.[1] ?? 'npm'
+}
+
+export function runScriptCommand (pm: PackageManager, script: string): string {
+  return pm === 'npm' ? `npm run ${script}` : `${pm} ${script}`
+}
+
+function nextSteps (projectName: string, serverPort: number | string, learnUrl: string, pm: PackageManager): string {
+  return `    cd ${projectName}
+    ${runScriptCommand(pm, 'user:create')}   # your admin user for /admin (email, password, name)
+    ${runScriptCommand(pm, 'dev')}
+
+  Site:  http://localhost:${serverPort}
+  Admin: http://localhost:${serverPort}/admin  (sign in with the user you just created)${learnUrl}
+`
+}
+
 /** The closing message earns its optimism: any failed step turns it into
  *  an honest checklist instead of "your project is ready". */
-export function initSummary (projectName: string, serverPort: number | string, failures: readonly string[], learnMode: boolean): string {
+export function initSummary (projectName: string, serverPort: number | string, failures: readonly string[], learnMode: boolean, pm: PackageManager = 'npm'): string {
   const learnUrl = learnMode ? `\n  Tutorial: http://localhost:${serverPort}/_learn` : ''
   if (failures.length === 0) {
     return `
   Done. Your project is ready.
 
-    cd ${projectName}
-    pnpm dev
-
-  Site:  http://localhost:${serverPort}
-  Admin: http://localhost:${serverPort}/admin${learnUrl}
-`
+${nextSteps(projectName, serverPort, learnUrl, pm)}`
   }
   const list = failures.map(f => `    - ${f}`).join('\n')
   return `
@@ -116,12 +143,7 @@ ${list}
 
   Fix these before running the project:
 
-    cd ${projectName}
-    pnpm dev
-
-  Site:  http://localhost:${serverPort}
-  Admin: http://localhost:${serverPort}/admin${learnUrl}
-`
+${nextSteps(projectName, serverPort, learnUrl, pm)}`
 }
 
 interface LineSource {
