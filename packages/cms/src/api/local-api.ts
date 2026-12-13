@@ -32,6 +32,8 @@ interface FindByIDArgs {
   readonly collection: string
   readonly id: string
   readonly whereClause?: WhereClause | undefined
+  /** Also match drafts on versioned collections (admin lookups). Public reads leave this off. */
+  readonly includeDrafts?: boolean | undefined
 }
 
 interface CreateArgs {
@@ -328,14 +330,15 @@ export function createLocalApi (
       return executeFind()
     },
 
-    // findByID intentionally bypasses status filter — admin lookups need access to drafts
+    // Published-only by default so public by-ID reads never expose drafts; the admin opts in
     findByID (args) {
       const col = collections.get(args.collection)
       if (col.isErr()) return errAsync(col.error)
 
       const beforeReadHooks = col.value.hooks?.beforeRead
+      const base = qb.query(args.collection)
       const executeFindByID = (): ResultAsync<DocumentRow | null, CmsError> =>
-        qb.query(args.collection)
+        (args.includeDrafts === true ? base.includeDrafts() : base)
           .where('id', args.id)
           .whereClause(args.whereClause ?? {})
           .first()
@@ -448,14 +451,15 @@ export function createLocalApi (
                   fieldData as DocumentData,
                   args.id,
                   args.collection,
-                  (finalData) => txQb.query(args.collection).where('id', args.id).update(finalData)
+                  (finalData) => txQb.query(args.collection).includeDrafts().where('id', args.id).update(finalData)
                 )
               )
               return applyReadFilter(result, args.collection)
             }
 
+            // Writes by ID address the row whatever its status (drafts are edited and published by ID)
             const result = await unwrapTx(
-              txQb.query(args.collection).where('id', args.id).update(fieldData as DocumentData)
+              txQb.query(args.collection).includeDrafts().where('id', args.id).update(fieldData as DocumentData)
             )
             const afterResult = await unwrapTx(
               runFieldHooks('afterChange', fields, result, args.id, args.collection)
@@ -486,7 +490,7 @@ export function createLocalApi (
             const txQb = createQueryBuilder(txPool, collections, defaultLocale)
 
             const result = await unwrapTx(
-              txQb.query(args.collection).where('id', args.id).delete()
+              txQb.query(args.collection).includeDrafts().where('id', args.id).delete()
             )
             return unwrapTx(runAfterHooks(afterDeleteHooks, result, args.id, args.collection))
           }),

@@ -452,7 +452,8 @@ export function createAdminRoutes (
           orderBy: { field: sort, direction: dir },
           page,
           perPage,
-          filters: Object.keys(filters).length > 0 ? filters : undefined
+          filters: Object.keys(filters).length > 0 ? filters : undefined,
+          includeDrafts: true
         }
 
         const result = await api.find(findArgs)
@@ -689,7 +690,7 @@ export function createAdminRoutes (
     routes.set(`/admin/${col.slug}/:id/edit`, {
       GET: wrap(async (req, res, ctx) => {
         const id = ctx.id ?? ''
-        const docResult = await api.findByID({ collection: col.slug, id })
+        const docResult = await api.findByID({ collection: col.slug, id, includeDrafts: true })
         const doc = docResult.match(
           (row) => row as { id: string, [key: string]: string | number | boolean | null | undefined } | null,
           () => null
