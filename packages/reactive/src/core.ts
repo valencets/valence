@@ -45,9 +45,14 @@ export function batch<T> (fn: () => T): T {
 // All notifications go through a single queue to avoid recursive snapshot allocations.
 // Subscribers are collected into the queue and flushed once per microtask or batch.
 
-let notifyDepth = 0
 const MAX_NOTIFY_DEPTH = 100
 let pendingNotify: Set<() => void> | null = null
+
+function warnLoop (): void {
+  if (typeof console !== 'undefined') {
+    console.warn('@valencets/reactive: maximum notify depth exceeded (possible infinite signal loop)')
+  }
+}
 
 function enqueue (subscribers: Set<() => void>): void {
   if (batchDepth > 0) {
@@ -63,13 +68,6 @@ function enqueue (subscribers: Set<() => void>): void {
     }
     return
   }
-  if (++notifyDepth > MAX_NOTIFY_DEPTH) {
-    notifyDepth = 0
-    if (typeof console !== 'undefined') {
-      console.warn('@valencets/reactive: maximum notify depth exceeded (possible infinite signal loop)')
-    }
-    return
-  }
   // Process subscribers — new notifications during processing go to pendingNotify
   pendingNotify = new Set()
   const snapshot = [...subscribers]
@@ -82,9 +80,7 @@ function enqueue (subscribers: Set<() => void>): void {
   while (pendingNotify.size > 0) {
     if (++passes > MAX_NOTIFY_DEPTH) {
       pendingNotify.clear()
-      if (typeof console !== 'undefined') {
-        console.warn('@valencets/reactive: maximum notify depth exceeded (possible infinite signal loop)')
-      }
+      warnLoop()
       break
     }
     const next = [...pendingNotify]
@@ -94,7 +90,6 @@ function enqueue (subscribers: Set<() => void>): void {
     }
   }
   pendingNotify = null
-  notifyDepth--
 }
 
 // --- untracked() ---
