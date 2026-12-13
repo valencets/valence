@@ -21,6 +21,7 @@
     "check:patterns": "bash scripts/check-banned-patterns.sh",
     "check:tdd-sequence": "bash scripts/check-tdd-commit-sequence.sh branch",
     "check:size": "bash scripts/check-bundle-size.sh",
+    "check:docs": "node scripts/check-doc-snippets.mjs",
     "test:visual": "playwright test tests/e2e/visual/",
     "test:visual:ci": "bash scripts/run-visual-ci.sh",
     "test:perf:smoke": "k6 run tests/perf/smoke.js",

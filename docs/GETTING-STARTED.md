@@ -61,6 +61,7 @@ Runs typecheck (`pnpm build`) followed by lint. This is the quick local gate, no
 | `pnpm lint` | ESLint with Neostandard |
 | `pnpm typecheck` | Alias for `pnpm build` |
 | `pnpm validate` | Typecheck + lint |
+| `pnpm check:docs` | Type-check the TypeScript examples in README.md and docs/ (needs `pnpm build`) |
 
 ## Next Steps
 
