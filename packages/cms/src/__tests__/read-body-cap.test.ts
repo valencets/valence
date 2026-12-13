@@ -258,3 +258,55 @@ describe('readStringBody on a real connection', () => {
     expect(h.outcomes).not.toContain('rejected')
   })
 })
+
+// REST writes and admin routes await a session or database check before they
+// read, so the client can be gone before the reader attaches its listeners.
+describe('readRawBody after the client has already gone', () => {
+  it('settles on a request that is already destroyed', async () => {
+    const req = fakeReq()
+    Object.assign(req, { destroyed: true })
+    const outcome = await Promise.race([
+      readRawBody(req, 16).then(errorCode),
+      new Promise<string>((resolve) => { setTimeout(() => { resolve('hung') }, 500) })
+    ])
+    expect(outcome).toBe(CmsErrorCode.INVALID_INPUT)
+  })
+
+  async function readAfterClose (send: (socket: ReturnType<typeof connect>) => void): Promise<string> {
+    let settle: (v: string) => void = () => {}
+    const outcome = new Promise<string>((resolve) => { settle = resolve })
+    const server = createServer((req: IncomingMessage) => {
+      // Read only once the connection is gone, as a route that awaited the database would.
+      req.once('close', () => {
+        setTimeout(() => {
+          readRawBody(req, 1024).then((r) => { settle(errorCode(r)) }, () => { settle('rejected') })
+        }, 20)
+      })
+    })
+    servers.push(server)
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', () => { resolve() }) })
+    const socket = connect((server.address() as AddressInfo).port, '127.0.0.1')
+    socket.on('error', () => {})
+    await new Promise<void>((resolve) => { socket.on('connect', () => { resolve() }) })
+    send(socket)
+    return Promise.race([
+      outcome,
+      new Promise<string>((resolve) => { setTimeout(() => { resolve('hung') }, 2000) })
+    ])
+  }
+
+  it('settles when the client dropped mid-body before the read began', async () => {
+    const outcome = await readAfterClose((socket) => {
+      socket.write('POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\n{"a"')
+      setTimeout(() => { socket.destroy() }, 50)
+    })
+    expect(outcome).toBe(CmsErrorCode.INVALID_INPUT)
+  })
+
+  it('settles when the client half-closed before the read began', async () => {
+    const outcome = await readAfterClose((socket) => {
+      socket.end('POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabc')
+    })
+    expect(outcome).toBe(CmsErrorCode.INVALID_INPUT)
+  })
+})
