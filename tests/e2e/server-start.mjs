@@ -3,8 +3,6 @@
  * Mirrors the setup from global-setup.ts but as a runnable .mjs module.
  * Used by the `lighthouse` CI job to boot the test server before LHCI runs.
  */
-import postgres from 'postgres'
-
 const PORT = Number(process.env.LHCI_PORT ?? 3111)
 const TEST_DB = 'valence_lhci_test'
 
@@ -13,6 +11,8 @@ async function main () {
   const { createPool, closePool } = await import('@valencets/db')
   const { collection, field, hashPassword } = await import('@valencets/cms')
   const { createTestApp } = await import('../integration/test-app.js')
+  // Same PG* defaults as the integration and E2E suites (the `pnpm db:up` Postgres)
+  const { createAdminSql, getTestDbConfig } = await import('../integration/db-helpers.js')
 
   const INIT_SQL = `
     CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -60,14 +60,7 @@ async function main () {
   `
 
   // Provision fresh database
-  const adminSql = postgres({
-    host: process.env.PGHOST ?? 'localhost',
-    port: Number(process.env.PGPORT ?? 5432),
-    username: process.env.PGUSER ?? 'postgres',
-    password: process.env.PGPASSWORD ?? '',
-    database: 'postgres',
-    max: 2
-  })
+  const adminSql = createAdminSql()
   const existing = await adminSql`SELECT 1 FROM pg_database WHERE datname = ${TEST_DB}`
   if (existing.length > 0) {
     await adminSql`
@@ -79,16 +72,7 @@ async function main () {
   await adminSql.unsafe(`CREATE DATABASE ${TEST_DB}`)
   await adminSql.end()
 
-  const pool = createPool({
-    host: process.env.PGHOST ?? 'localhost',
-    port: Number(process.env.PGPORT ?? 5432),
-    database: TEST_DB,
-    username: process.env.PGUSER ?? 'postgres',
-    password: process.env.PGPASSWORD ?? '',
-    max: 10,
-    idle_timeout: 30,
-    connect_timeout: 5
-  })
+  const pool = createPool({ ...getTestDbConfig(TEST_DB), max: 10, idle_timeout: 30 })
 
   await pool.sql.unsafe(INIT_SQL)
 

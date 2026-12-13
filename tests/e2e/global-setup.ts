@@ -1,8 +1,9 @@
-import postgres from 'postgres'
 import { createPool, closePool } from '@valencets/db'
+import type { DbConfig } from '@valencets/db'
 import { collection, field, hashPassword } from '@valencets/cms'
 import { createTestApp } from '../integration/test-app.js'
 import type { TestApp } from '../integration/test-app.js'
+import { createAdminSql, getTestDbConfig } from '../integration/db-helpers.js'
 
 const TEST_DB = 'valence_e2e_test'
 const E2E_PORT = 3111
@@ -76,9 +77,14 @@ const usersCollection = collection({
 
 let app: TestApp | undefined
 
+// Same PG* defaults as the integration suite (the `pnpm db:up` Postgres on localhost:55432).
+export function e2eDbConfig (database: string): DbConfig {
+  return { ...getTestDbConfig(database), max: 10, idle_timeout: 30 }
+}
+
 async function globalSetup (): Promise<() => Promise<void>> {
   // Create test database
-  const adminSql = postgres({ host: process.env.PGHOST ?? 'localhost', port: Number(process.env.PGPORT ?? 5432), username: process.env.PGUSER ?? 'postgres', password: process.env.PGPASSWORD ?? '', database: 'postgres', max: 2 })
+  const adminSql = createAdminSql()
   const existing = await adminSql`SELECT 1 FROM pg_database WHERE datname = ${TEST_DB}`
   if (existing.length > 0) {
     await adminSql`
@@ -91,16 +97,7 @@ async function globalSetup (): Promise<() => Promise<void>> {
   await adminSql.end()
 
   // Create pool and initialize schema
-  const pool = createPool({
-    host: process.env.PGHOST ?? 'localhost',
-    port: Number(process.env.PGPORT ?? 5432),
-    database: TEST_DB,
-    username: process.env.PGUSER ?? 'postgres',
-    password: process.env.PGPASSWORD ?? '',
-    max: 10,
-    idle_timeout: 30,
-    connect_timeout: 5
-  })
+  const pool = createPool(e2eDbConfig(TEST_DB))
   await pool.sql.unsafe(INIT_SQL)
 
   // Seed admin user
@@ -139,7 +136,7 @@ async function globalSetup (): Promise<() => Promise<void>> {
     if (app) await app.close()
     await closePool(pool)
 
-    const teardownSql = postgres({ host: process.env.PGHOST ?? 'localhost', port: Number(process.env.PGPORT ?? 5432), username: process.env.PGUSER ?? 'postgres', password: process.env.PGPASSWORD ?? '', database: 'postgres', max: 2 })
+    const teardownSql = createAdminSql()
     await teardownSql`
       SELECT pg_terminate_backend(pid) FROM pg_stat_activity
       WHERE datname = ${TEST_DB} AND pid <> pg_backend_pid()
