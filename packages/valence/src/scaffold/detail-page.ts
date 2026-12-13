@@ -3,8 +3,6 @@ import { pascalCase, singularize } from '../codegen/naming.js'
 
 export function generateDetailPage (collection: CollectionConfig): string {
   const singular = collection.labels?.singular ?? pascalCase(singularize(collection.slug))
-  const titleField = collection.fields.find(f => f.type === 'text')?.name ?? 'id'
-  const bodyField = collection.fields.find(f => f.type === 'richtext')?.name
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -49,32 +47,41 @@ export function generateDetailPage (collection: CollectionConfig): string {
     <p class="not-found" id="not-found" hidden>${singular} not found.</p>
   </div>
 
-  <script type="module">
-    const id = window.location.pathname.split('/').pop()
-    const res = await fetch('/api/${collection.slug}/' + id)
-    const content = document.getElementById('content')
-    const notFound = document.getElementById('not-found')
-    if (res.ok) {
-      const item = await res.json()
-      const h1 = document.createElement('h1')
-      h1.textContent = item.${titleField} ?? '${singular}'
-      content.appendChild(h1)
-      const meta = document.createElement('div')
-      meta.className = 'meta'
-      meta.textContent = item.createdAt ? new Date(item.createdAt).toLocaleDateString() : ''
-      content.appendChild(meta)
-      ${bodyField
-? `const body = document.createElement('div')
-      body.className = 'body'
-      // TRUST BOUNDARY: richtext content is HTML by design — sanitize if collection lacks auth
-      body.innerHTML = item.${bodyField} ?? ''
-      content.appendChild(body)`
-: ''}
-    } else {
-      notFound.hidden = false
-    }
-  </script>
+  <!-- External, not inline: the default CSP (script-src 'self') blocks inline scripts. -->
+  <script type="module" src="/js/${collection.slug}-detail.js"></script>
 </body>
 </html>
+`
+}
+
+/** Served from public/js/<slug>-detail.js. */
+export function generateDetailScript (collection: CollectionConfig): string {
+  const singular = collection.labels?.singular ?? pascalCase(singularize(collection.slug))
+  const titleField = collection.fields.find(f => f.type === 'text')?.name ?? 'id'
+  const bodyField = collection.fields.find(f => f.type === 'richtext')?.name
+  const bodyBlock = bodyField
+    ? `
+  const body = document.createElement('div')
+  body.className = 'body'
+  // TRUST BOUNDARY: richtext content is HTML by design — sanitize if editors are untrusted
+  body.innerHTML = item.${bodyField} ?? ''
+  content.appendChild(body)`
+    : ''
+  return `const id = window.location.pathname.split('/').pop()
+const res = await fetch('/api/${collection.slug}/' + encodeURIComponent(id))
+const content = document.getElementById('content')
+const notFound = document.getElementById('not-found')
+if (res.ok) {
+  const item = await res.json()
+  const h1 = document.createElement('h1')
+  h1.textContent = item.${titleField} ?? '${singular}'
+  content.appendChild(h1)
+  const meta = document.createElement('div')
+  meta.className = 'meta'
+  meta.textContent = item.created_at ? new Date(item.created_at).toLocaleDateString() : ''
+  content.appendChild(meta)${bodyBlock}
+} else {
+  notFound.hidden = false
+}
 `
 }

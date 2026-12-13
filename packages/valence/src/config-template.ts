@@ -55,6 +55,11 @@ export default defineConfig({
     ${learnComment('Posts: uses richtext for the body and a boolean toggle for publish status.')}collection({
       slug: 'posts',
       labels: { singular: 'Post', plural: 'Posts' },
+      // Anyone may read published posts over /api/posts (the public pages
+      // fetch them); writing still needs a signed-in user.
+      access: {
+        read: () => ({ and: [{ field: 'published', operator: 'equals', value: true }] })
+      },
       fields: [
         field.text({ name: 'title', required: true }),
         field.slug({ name: 'slug', required: true, unique: true, slugFrom: 'title' }),

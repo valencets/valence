@@ -4,9 +4,9 @@ import type { CollectionConfig } from '@valencets/cms'
 import { generateEntityInterface } from '../codegen/type-generator.js'
 import { generateApiClient } from '../codegen/api-client-generator.js'
 import { generateBaseClient } from '../codegen/base-client-generator.js'
-import { generateHomePage } from './home-page.js'
-import { generateListPage } from './list-page.js'
-import { generateDetailPage } from './detail-page.js'
+import { generateHomePage, generateHomeScript } from './home-page.js'
+import { generateListPage, generateListScript } from './list-page.js'
+import { generateDetailPage, generateDetailScript } from './detail-page.js'
 import { generateAppStyles } from './app-styles.js'
 
 interface ScaffoldOptions {
@@ -24,6 +24,11 @@ export async function scaffoldFsd (options: ScaffoldOptions): Promise<void> {
   await mkdir(join(srcDir, 'features'), { recursive: true })
   await mkdir(join(srcDir, 'shared', 'api'), { recursive: true })
   await mkdir(join(srcDir, 'shared', 'ui'), { recursive: true })
+
+  // Page scripts live in public/js: the default CSP allows only same-origin
+  // script files, never inline <script> blocks.
+  const scriptsDir = join(projectDir, 'public', 'js')
+  await mkdir(scriptsDir, { recursive: true })
 
   // Create entity slices for non-auth collections
   const entityCollections = collections.filter(c => !c.auth)
@@ -45,6 +50,8 @@ export async function scaffoldFsd (options: ScaffoldOptions): Promise<void> {
     await writeFile(join(srcDir, 'pages', col.slug, 'ui', 'index.html'), listContent)
     const detailContent = generateDetailPage(col)
     await writeFile(join(srcDir, 'pages', col.slug, 'ui', 'detail.html'), detailContent)
+    await writeFile(join(scriptsDir, `${col.slug}-list.js`), generateListScript(col))
+    await writeFile(join(scriptsDir, `${col.slug}-detail.js`), generateDetailScript(col))
   }
 
   // Generate shared base client
@@ -60,4 +67,5 @@ export async function scaffoldFsd (options: ScaffoldOptions): Promise<void> {
   // Generate home page
   const homeContent = generateHomePage()
   await writeFile(join(srcDir, 'pages', 'home', 'ui', 'index.html'), homeContent)
+  await writeFile(join(scriptsDir, 'home.js'), generateHomeScript())
 }

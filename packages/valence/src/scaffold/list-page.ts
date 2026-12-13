@@ -3,8 +3,6 @@ import { pascalCase, singularize } from '../codegen/naming.js'
 
 export function generateListPage (collection: CollectionConfig): string {
   const label = collection.labels?.plural ?? pascalCase(collection.slug)
-  const singular = collection.labels?.singular ?? pascalCase(singularize(collection.slug))
-  const titleField = collection.fields.find(f => f.type === 'text')?.name ?? 'id'
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -54,32 +52,39 @@ export function generateListPage (collection: CollectionConfig): string {
     <p class="empty" id="empty" hidden>No ${label.toLowerCase()} yet. Create one in the <a href="/admin/${collection.slug}">admin panel</a>.</p>
   </div>
 
-  <script type="module">
-    const res = await fetch('/api/${collection.slug}')
-    if (res.ok) {
-      const items = await res.json()
-      const list = document.getElementById('list')
-      const empty = document.getElementById('empty')
-      if (items.length === 0) {
-        empty.hidden = false
-      }
-      for (const item of items) {
-        const a = document.createElement('a')
-        a.className = 'list-item'
-        a.href = '/${collection.slug}/' + item.id
-        const h2 = document.createElement('h2')
-        h2.textContent = item.${titleField} ?? '${singular}'
-        a.appendChild(h2)
-        if (item.createdAt) {
-          const time = document.createElement('time')
-          time.textContent = new Date(item.createdAt).toLocaleDateString()
-          a.appendChild(time)
-        }
-        list.appendChild(a)
-      }
-    }
-  </script>
+  <!-- External, not inline: the default CSP (script-src 'self') blocks inline scripts. -->
+  <script type="module" src="/js/${collection.slug}-list.js"></script>
 </body>
 </html>
+`
+}
+
+/** Served from public/js/<slug>-list.js. */
+export function generateListScript (collection: CollectionConfig): string {
+  const singular = collection.labels?.singular ?? pascalCase(singularize(collection.slug))
+  const titleField = collection.fields.find(f => f.type === 'text')?.name ?? 'id'
+  return `const res = await fetch('/api/${collection.slug}?sort=created_at&dir=desc')
+if (res.ok) {
+  const { docs } = await res.json()
+  const list = document.getElementById('list')
+  const empty = document.getElementById('empty')
+  if (docs.length === 0) {
+    empty.hidden = false
+  }
+  for (const item of docs) {
+    const a = document.createElement('a')
+    a.className = 'list-item'
+    a.href = '/${collection.slug}/' + encodeURIComponent(item.id)
+    const h2 = document.createElement('h2')
+    h2.textContent = item.${titleField} ?? '${singular}'
+    a.appendChild(h2)
+    if (item.created_at) {
+      const time = document.createElement('time')
+      time.textContent = new Date(item.created_at).toLocaleDateString()
+      a.appendChild(time)
+    }
+    list.appendChild(a)
+  }
+}
 `
 }

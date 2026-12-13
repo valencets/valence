@@ -39,7 +39,8 @@ const LIST_RESPONSE = {
 const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)[^>]*>/
 
 async function runPageScript (html: string, script: string, body: unknown): Promise<void> {
-  document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
+  // The page's <script src> is run by hand below; happy-dom must not fetch it.
+  document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>')).replace(/<script[^>]*><\/script>/g, '')
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => body })))
   // Module scripts allow top-level await; an async function body does too.
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (code: string) => () => Promise<void>
