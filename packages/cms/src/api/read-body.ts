@@ -45,6 +45,13 @@ function bufferBody (req: IncomingMessage, maxBytes: number): Promise<Result<Buf
       chunks.push(chunk)
     }
 
+    // A destroyed request emits nothing more, so listeners attached now would
+    // wait forever. Routes await a session or database check before reading.
+    if (req.destroyed) {
+      streamError('Request closed before the body was read')
+      return
+    }
+
     req.on('data', onData)
     req.on('end', () => { settle(ok(Buffer.concat(chunks))) })
     req.on('error', (e: Error) => { streamError(e.message) })
@@ -57,7 +64,8 @@ function bufferBody (req: IncomingMessage, maxBytes: number): Promise<Result<Buf
 /**
  * Buffers a request body up to maxBytes. A body over the cap (declared or
  * streamed) fails with PAYLOAD_TOO_LARGE; a stream error or a client that
- * goes away first fails with INVALID_INPUT. Always settles.
+ * goes away first (also before the read began) fails with INVALID_INPUT.
+ * Always settles.
  */
 export function readRawBody (req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): ResultAsync<Buffer, CmsError> {
   if (declaredLength(req) > maxBytes) return errAsync(tooLarge(maxBytes))
