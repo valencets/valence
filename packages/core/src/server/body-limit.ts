@@ -72,7 +72,9 @@ function send413 (res: ServerResponse): void {
   const body = JSON.stringify({ error: 'Request entity too large' })
   res.writeHead(413, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body)
+    'Content-Length': Buffer.byteLength(body),
+    // The rest of the body is never read; closing stops Node reading and discarding it.
+    Connection: 'close'
   })
   res.end(body)
 }
