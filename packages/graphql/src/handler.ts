@@ -2,7 +2,8 @@ import { fromThrowable } from '@valencets/resultkit'
 import { graphql } from 'graphql'
 import type { GraphQLSchema, ExecutionResult } from 'graphql'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { RestRouteEntry, CmsInstance } from '@valencets/cms'
+import { safeReadBody, CmsErrorCode } from '@valencets/cms'
+import type { RestRouteEntry, CmsInstance, CmsError } from '@valencets/cms'
 import { generateGraphQLSchema } from './schema-generator.js'
 
 interface JsonErrorResponse {
@@ -10,15 +11,6 @@ interface JsonErrorResponse {
 }
 
 type JsonResponse = ExecutionResult | JsonErrorResponse
-
-function readBody (req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    req.on('data', (chunk: Buffer) => { chunks.push(chunk) })
-    req.on('end', () => { resolve(Buffer.concat(chunks).toString('utf-8')) })
-    req.on('error', reject)
-  })
-}
 
 interface GraphQLRequestBody {
   readonly query: string
@@ -37,6 +29,19 @@ function sendJson (res: ServerResponse, status: number, data: JsonResponse): voi
   res.end(body)
 }
 
+// The body read failed: 413 above the cms body cap (1 MB), 400 for a broken
+// stream. Connection: close on 413 because the rest of that body is never read.
+function sendBodyError (res: ServerResponse, error: CmsError): void {
+  if (res.headersSent || res.writableEnded) return
+  const tooLarge = error.code === CmsErrorCode.PAYLOAD_TOO_LARGE
+  const message = tooLarge ? 'Request body too large.' : 'Could not read request body.'
+  res.writeHead(tooLarge ? 413 : 400, {
+    'Content-Type': 'application/json',
+    ...(tooLarge ? { Connection: 'close' } : {})
+  })
+  res.end(JSON.stringify({ errors: [{ message }] }))
+}
+
 export function createGraphQLHandler (schema: GraphQLSchema): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (req.method !== 'POST') {
@@ -44,7 +49,14 @@ export function createGraphQLHandler (schema: GraphQLSchema): (req: IncomingMess
       return
     }
 
-    const rawBody = await readBody(req)
+    // safeReadBody caps at 1 MB and settles on every outcome, so a dropped
+    // client cannot reject inside the server's request callback.
+    const read = await safeReadBody(req)
+    if (read.isErr()) {
+      sendBodyError(res, read.error)
+      return
+    }
+    const rawBody = read.value
 
     if (rawBody.trim() === '') {
       sendJson(res, 400, { errors: [{ message: 'Request body is required.' }] })
