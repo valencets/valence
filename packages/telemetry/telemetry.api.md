@@ -222,6 +222,9 @@ export interface DailySummaryRow {
 }
 
 // @public (undocumented)
+export const DEFAULT_BEACON_MAX_BYTES = 65536;
+
+// @public (undocumented)
 export interface EventCategorySummary {
     // (undocumented)
     readonly count: number;
@@ -316,6 +319,7 @@ export function ingestBeacon(pool: DbPool, events: ReadonlyArray<BeaconEvent>): 
 
 // @public (undocumented)
 export interface IngestionHandlerConfig {
+    readonly maxBodyBytes?: number;
     // (undocumented)
     readonly pool: DbPool;
 }

@@ -82,7 +82,7 @@ export { initTelemetry } from './init.js'
 export type { TelemetryConfig, TelemetryHandle } from './init.js'
 
 // Server ingestion handler
-export { createIngestionHandler } from './handler.js'
+export { createIngestionHandler, DEFAULT_BEACON_MAX_BYTES } from './handler.js'
 export type { IngestionHandlerConfig } from './handler.js'
 
 // Analytics queries
