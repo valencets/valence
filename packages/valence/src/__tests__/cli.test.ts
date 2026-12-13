@@ -69,6 +69,16 @@ describe('CLI path normalization', () => {
 })
 
 describe('CLI security', () => {
+  it('passes server.maxBodyBytes to every user route map it builds', async () => {
+    const { readFileSync } = await import('node:fs')
+    const cliSource = readFileSync(new URL('../cli.ts', import.meta.url).pathname.replace('/dist/', '/src/'), 'utf-8')
+    const calls = cliSource.match(/buildUserRouteMap\([^)]*\)/g) ?? []
+    expect(calls.length).toBeGreaterThan(0)
+    for (const call of calls) {
+      expect(call).toContain('maxBodyBytes: loadedConfig.server.maxBodyBytes')
+    }
+  })
+
   it('does not use execSync with string concatenation for tsx script execution', async () => {
     const { readFileSync } = await import('node:fs')
     const cliSource = readFileSync(new URL('../cli.ts', import.meta.url).pathname.replace('/dist/', '/src/'), 'utf-8')

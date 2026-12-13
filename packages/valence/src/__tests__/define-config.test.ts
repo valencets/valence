@@ -37,6 +37,21 @@ describe('defineConfig', () => {
     expect(resolved.server.host).toBe('0.0.0.0')
   })
 
+  it('resolved config caps action form posts at 1 MB by default', () => {
+    const resolved = defineConfig(minimalConfig).unwrap()
+    expect(resolved.server.maxBodyBytes).toBe(1_048_576)
+  })
+
+  it('keeps a configured server.maxBodyBytes', () => {
+    const resolved = defineConfig({ ...minimalConfig, server: { port: 3000, maxBodyBytes: 4096 } }).unwrap()
+    expect(resolved.server.maxBodyBytes).toBe(4096)
+  })
+
+  it('returns Err for a server.maxBodyBytes below 1', () => {
+    const result = defineConfig({ ...minimalConfig, server: { port: 3000, maxBodyBytes: 0 } })
+    expect(result.isErr()).toBe(true)
+  })
+
   it('returns Err for missing db', () => {
     const result = defineConfig({ server: { port: 3000 }, collections: [] } as never)
     expect(result.isErr()).toBe(true)
