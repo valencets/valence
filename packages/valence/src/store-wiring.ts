@@ -38,6 +38,12 @@ function readJsonBody (req: IncomingMessage): Promise<Result<string, BodyError>>
       settled = true
       resolve(result)
     }
+    // The route awaits the session first, so the client may already be gone;
+    // a destroyed request emits nothing more.
+    if (req.destroyed) {
+      settle(err('STREAM_ERROR'))
+      return
+    }
     req.on('data', (chunk: Buffer) => {
       total += chunk.length
       if (total > MAX_BODY_BYTES) {
@@ -48,6 +54,9 @@ function readJsonBody (req: IncomingMessage): Promise<Result<string, BodyError>>
     })
     req.on('end', () => { settle(ok(Buffer.concat(chunks).toString('utf-8'))) })
     req.on('error', () => { settle(err('STREAM_ERROR')) })
+    req.on('aborted', () => { settle(err('STREAM_ERROR')) })
+    // 'close' after 'end' is a no-op; before 'end' the body never finished.
+    req.on('close', () => { settle(err('STREAM_ERROR')) })
   })
 }
 

@@ -84,6 +84,12 @@ export function readActionBody (
       chunks.push(chunk)
     }
 
+    // A destroyed request emits nothing more; listeners attached now would wait forever.
+    if (req.destroyed) {
+      streamError('Request closed before the body was read')
+      return
+    }
+
     req.on('data', onData)
     req.on('end', () => { settle(ok(Buffer.concat(chunks).toString('utf-8'))) })
     req.on('error', (e: Error) => { streamError(e.message) })
