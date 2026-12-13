@@ -114,6 +114,12 @@ export function readBody (req: IncomingMessage, maxBytes: number = MAX_BODY_BYTE
         rejectOnce(new Error('Request body aborted'))
       }
 
+      // A destroyed request emits nothing more; listeners attached now would wait forever.
+      if (req.destroyed) {
+        rejectOnce(new Error('Request closed before the body was read'))
+        return
+      }
+
       req.on('data', onData)
       req.on('end', onEnd)
       req.on('error', onError)
