@@ -177,7 +177,7 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
       build: 'valence build',
       migrate: 'valence migrate',
       'user:create': 'valence user:create',
-      start: 'node dist/server.js'
+      start: 'valence start'
     },
     dependencies: {
       ...scaffoldDependencies(cliPkg.version, cliPkg.dependencies ?? {}),
