@@ -13,8 +13,9 @@ src/
 │                        # store mutations) are extracted before validation and re-attached after
 ├── config-loader.ts     # loads valence.config.ts via tsx loader; loadEnvConfig for .env
 ├── config-template.ts   # generated valence.config.ts + CMS_SECRET minting for init
-├── init-steps.ts        # wizard flags (--yes, --no-install/--no-db/--no-migrate/--no-seed/--no-git), prompt queue
-├── dev-database.ts      # ensureDevDatabase (shell-free createdb)
+├── init-steps.ts        # wizard flags, prompt queue, invoking package manager, closing summary
+├── dev-database.ts      # ensureDatabase / ensureDevDatabase: CREATE DATABASE over SQL (no createdb binary)
+├── user-create.ts       # user:create prompts (piped stdin, hidden password) + INSERT with reported errors
 ├── route-generator.ts   # collection routes (list/detail) from config
 ├── route-matcher.ts     # :param matching for custom/user routes
 ├── loader.ts / action.ts# GET loaders / POST-PUT-DELETE actions: execute, serialize, inject into page HTML
@@ -50,8 +51,10 @@ always has `CMS_SECRET`.
 
 ## Hard rules
 
-- `init` must work non-interactively (`--yes`, heredocs, CI). User answers reach child processes as
-  argv via `execFileSync` — never interpolated into a shell string.
+- `init` must work non-interactively (`--yes`, heredocs, CI). User answers never reach a shell string;
+  database names reach SQL only as quoted identifiers (`ensureDatabase`).
+- `<command> --help` prints help and returns; it must never run the command.
+- Scaffolded pages may not use inline `<script>`: the CSP is `script-src 'self'`. Page scripts go to `public/js/`.
 - Codegen never overwrites files missing the `// @generated` first line.
 - Store hydration only touches pages that reference a store (`data-store`); other pages stay byte-identical
   and must not mint session cookies.
