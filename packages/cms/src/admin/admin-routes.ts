@@ -76,6 +76,11 @@ function safeReadFormBody (req: IncomingMessage): ResultAsync<DocumentData, CmsE
   })
 }
 
+/** Raw form params, for forms that repeat a key (bulk `ids` checkboxes). */
+function safeReadFormParams (req: IncomingMessage): ResultAsync<URLSearchParams, CmsError> {
+  return readStringBody(req).map((body) => new URLSearchParams(body))
+}
+
 /** Sends HTML with CSP nonce: generates nonce, replaces placeholders, sets security headers. */
 function sendHtml (res: ServerResponse, html: string, statusCode: number = 200): void {
   const nonce = generateNonce()
@@ -618,26 +623,22 @@ export function createAdminRoutes (
 
     routes.set(`/admin/${col.slug}/bulk`, {
       POST: wrap(async (req, res) => {
-        const bodyResult = await safeReadFormBody(req)
+        const bodyResult = await safeReadFormParams(req)
         if (bodyResult.isErr()) {
           res.writeHead(400, { Location: `/admin/${col.slug}` })
           res.end()
           return
         }
-        const formData = bodyResult.value
-        const submittedToken = String(formData._csrf ?? '')
+        const formParams = bodyResult.value
+        const submittedToken = formParams.get('_csrf') ?? ''
         if (!submittedToken || !validateCsrf(submittedToken)) {
           res.writeHead(403, { Location: `/admin/${col.slug}` })
           res.end()
           return
         }
-        const rawAction = String(formData.action ?? '')
-        const rawIds = formData.ids
-        const ids: readonly string[] = Array.isArray(rawIds)
-          ? (rawIds as string[])
-          : rawIds !== undefined && rawIds !== ''
-            ? [String(rawIds)]
-            : []
+        const rawAction = formParams.get('action') ?? ''
+        // One checkbox per row, all named `ids`
+        const ids: readonly string[] = formParams.getAll('ids').filter(id => id !== '')
 
         const BULK_HANDLERS: Record<string, (id: string) => ResultAsync<DocumentRow, CmsError>> = {
           delete: (id) => api.delete({ collection: col.slug, id }),
