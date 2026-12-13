@@ -14,56 +14,57 @@ queue, server reconciliation, and fragment swapping.
 
 ## Defining a store
 
-Stores are declared in `valence.config.ts` alongside collections:
+A store is a plain `StoreInput` object. Keep it in its own module so both
+`valence.config.ts` and client code can import it:
 
 ```ts
-import { defineConfig } from '@valencets/valence'
+// src/stores/cart.ts
 import { field } from '@valencets/store'
 import type { StoreInput } from '@valencets/store'
 
-export default defineConfig({
-  // ...
-  stores: [
-    {
-      slug: 'cart',
-      scope: 'session',
+export const cartDefinition: StoreInput = {
+  slug: 'cart',
+  scope: 'session',
+  fields: [
+    field.array({
+      name: 'items',
       fields: [
-        field.array({
-          name: 'items',
-          fields: [
-            field.text({ name: 'sku' }),
-            field.number({ name: 'qty' }),
-            field.number({ name: 'price' })
-          ]
-        })
+        field.text({ name: 'sku' }),
+        field.number({ name: 'qty' }),
+        field.number({ name: 'price' })
+      ]
+    })
+  ],
+  mutations: {
+    addItem: {
+      input: [
+        field.text({ name: 'sku', required: true }),
+        field.number({ name: 'qty', required: true })
       ],
-      mutations: {
-        addItem: {
-          input: [
-            field.text({ name: 'sku', required: true }),
-            field.number({ name: 'qty', required: true })
-          ],
-          server: async ({ state, input, pool }) => {
-            const rows = await pool.query(`SELECT price FROM products WHERE sku = '${String(input.sku)}'`)
-            if (rows.length === 0) return
-            const items = (state.items ?? []) as Array<{ sku: string; qty: number; price: number }>
-            items.push({ sku: String(input.sku), qty: Number(input.qty), price: (rows[0] as { price: number }).price })
-            state.items = items
-          },
-          client: ({ state, input }) => {
-            const items = (state.items ?? []) as Array<{ sku: string; qty: number; price: number }>
-            state.items = [...items, { sku: String(input.sku), qty: Number(input.qty), price: 0 }]
-          }
-        }
+      server: async ({ state, input, pool }) => {
+        // pool.query(text, ...params): params bind to $1, $2, ...
+        const rows = await pool.query('SELECT price FROM products WHERE sku = $1', String(input.sku))
+        if (rows.length === 0) return
+        const items = (state.items ?? []) as Array<{ sku: string; qty: number; price: number }>
+        items.push({ sku: String(input.sku), qty: Number(input.qty), price: (rows[0] as { price: number }).price })
+        state.items = items
       },
-      derived: {
-        itemCount: (state) => ((state.items ?? []) as unknown[]).length
-      },
-      fragment: (state) => `<span class="badge">${((state.items ?? []) as unknown[]).length}</span>`
+      client: ({ state, input }) => {
+        const items = (state.items ?? []) as Array<{ sku: string; qty: number; price: number }>
+        state.items = [...items, { sku: String(input.sku), qty: Number(input.qty), price: 0 }]
+      }
     }
-  ]
-})
+  },
+  derived: {
+    itemCount: (state) => ((state.items ?? []) as unknown[]).length
+  },
+  fragment: (state) => `<span class="badge">${((state.items ?? []) as unknown[]).length}</span>`
+}
 ```
+
+Then list it in the config: `defineConfig({ ..., stores: [cartDefinition] })`.
+Do not put hand-written definitions in `src/shared/stores/`; codegen owns
+that folder (see [Client bootstrap](#client-bootstrap)).
 
 From one definition the framework derives Zod validators (enforced on both
 client and server via `safeParse`), typed signals, per-mutation POST
@@ -189,8 +190,9 @@ Declare the store once on a container; everything inside inherits it:
 ## Client bootstrap
 
 ```ts
+// src/app/client.ts
 import { initStores } from '@valencets/store/client'
-import { cartDefinition } from './stores/cart.shared.js'
+import { cartDefinition } from '../stores/cart.js'
 
 const handle = initStores([cartDefinition])
 // handle.stores.cart.signals / .mutations / .derived / .applyServerState
@@ -206,7 +208,8 @@ events into DOM swaps, and delegates `[data-mutation]` clicks.
 Keep store definitions importable by both `valence.config.ts` and client
 entry code. Only client-safe parts (fields, input schemas, `client` fns,
 `derived`, `fragment`) are read in the browser; `server` fns execute only
-server-side. Typed modules (`createXStore` factories plus state and input
+server-side, but their source is bundled with the definition, so keep
+secrets out of them. Typed modules (`createXStore` factories plus state and input
 interfaces) are regenerated into `src/shared/stores/<slug>.ts` whenever
 `valence.config.ts` changes — user-edited files (missing the
 `// @generated` marker) are never overwritten.
@@ -220,9 +223,9 @@ Put the client bootstrap at the conventional entry `src/app/client.ts`
 ```ts
 // src/app/client.ts
 import { initStores } from '@valencets/store/client'
-import { serverConfigDefinition } from '../shared/stores/definitions.js'
+import { cartDefinition } from '../stores/cart.js'
 
-initStores([serverConfigDefinition])
+initStores([cartDefinition])
 ```
 
 `valence dev` bundles it with esbuild (rebuilt on change, inline source
@@ -247,11 +250,12 @@ Per store (except `page` scope):
 - `GET /store/:slug/hydration` — the hydration script tag for server
   templates that compose pages from fetched partials.
 
-Custom routes read a caller's bucket through the hydrator the wiring
-returns: `await hydrator.readState(slug, req, res)` resolves the same
-identity ladder the endpoints use and answers `null` for unknown stores or
-unauthorized callers — a download route can serve exactly what the page
-shows.
+The store wiring's hydrator also has `readState(slug, req, res)`, which
+resolves the same identity ladder the endpoints use and answers `null` for
+unknown stores or unauthorized callers. It is internal for now: `onServer`
+runs before the stores are wired and its context does not include the
+hydrator, so app routes cannot call it yet. Use `GET /store/:slug/state`
+from the page instead.
 
 ## Session identity
 
@@ -290,7 +294,7 @@ endpoint.
 New projects get the `store_states` table from the scaffolded initial
 migration; existing projects get it from an idempotent
 `CREATE TABLE IF NOT EXISTS` the wiring issues once at boot when a
-user-scoped store and a database pool are configured.
+user-scoped or `persist: true` store and a database pool are configured.
 
 ## Security model and current limits
 
