@@ -168,15 +168,17 @@ canDelete.value // true (editor + unpublished)
 
 ## Performance
 
-Measured with Vitest bench (Node.js, single-threaded). Run `pnpm --filter @valencets/reactive bench` for numbers on your machine; they vary several times over between machines, so `pnpm test` checks work counts per operation instead of speed:
+Measured with `pnpm --filter @valencets/reactive bench` (Vitest bench; ops/sec is 1 divided by the mean time per call, clock reads included). Median of three runs on an Apple M3 Pro, Node.js 26.15.0, single-threaded, run as a macOS background process (which macOS keeps on the efficiency cores) with a one-minute load average of 11.8 to 13.1. A foreground run on an idle machine reads several times higher. The numbers vary that much between machines and loads, so `pnpm test` checks work counts per operation instead of speed:
 
 | Operation | ops/sec |
 |-----------|---------|
-| signal write+read | 11.7M |
-| computed read (cached) | 31.1M |
-| signal -> computed -> effect | 2.8M |
-| batch 10 writes | 649k |
-| 100 computeds fan-out | 54.8k |
+| signal write+read | 1.6M |
+| computed read (cached) | 3.8M |
+| signal -> computed -> effect | 374k |
+| batch 10 writes | 82k |
+| 100 computeds fan-out | 7.7k |
+
+Earlier versions of this table showed 11.7M, 31.1M, 2.8M, 649k and 54.8k. Those came from tinybench's mean of per-call throughput (the average of 1/time over single calls), which reads 1.3 to 2.7 times the Vitest figure from the same samples, on a foreground machine that was not recorded.
 
 The notification system uses a global flush queue instead of recursive snapshots, eliminating per-subscriber array allocations.
 
