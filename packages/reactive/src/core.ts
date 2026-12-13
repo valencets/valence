@@ -54,25 +54,31 @@ function warnLoop (): void {
   }
 }
 
+// Computed dirty-markers are propagated eagerly (marking is cheap and cannot cycle: a
+// computed that is already dirty stops the walk). Only effects are queued, so by the time
+// any effect runs every computed downstream of the write already knows it is stale.
+const computedMarkers = new WeakSet<() => void>()
+
 function enqueue (subscribers: Set<() => void>): void {
   if (batchDepth > 0) {
     for (const fn of subscribers) {
-      batchQueue.add(fn)
+      if (computedMarkers.has(fn)) fn()
+      else batchQueue.add(fn)
     }
     return
   }
-  // If we're already inside a notify, collect into pending set (avoids snapshot allocation)
+  // Already inside a notify: collect into the pending set (avoids snapshot allocation)
   if (pendingNotify !== null) {
     for (const fn of subscribers) {
-      pendingNotify.add(fn)
+      if (computedMarkers.has(fn)) fn()
+      else pendingNotify.add(fn)
     }
     return
   }
-  // Process subscribers — new notifications during processing go to pendingNotify
   pendingNotify = new Set()
-  const snapshot = [...subscribers]
-  for (const fn of snapshot) {
-    fn()
+  for (const fn of subscribers) {
+    if (computedMarkers.has(fn)) fn()
+    else pendingNotify.add(fn)
   }
   // Drain pending until empty. Nested writes land here rather than recursing, so this
   // pass count is the only place a signal cycle can be detected.
@@ -206,6 +212,7 @@ export function computed<T> (fn: () => T, options?: SignalOptions<T>): ReadonlyS
     state = ComputedState.DIRTY
     enqueue(subscribers)
   }
+  computedMarkers.add(markDirty)
 
   const obj: ReadonlySignal<T> = {
     get value (): T {
