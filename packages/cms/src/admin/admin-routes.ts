@@ -31,6 +31,8 @@ import { readStringBody, bodyErrorStatus } from '../api/read-body.js'
 import { createRateLimiter } from '../auth/rate-limit.js'
 import { generateConditionalSchema, generateConditionalPartialSchema } from '../validation/zod-generator.js'
 import { setFlashCookie, readFlash, clearFlashCookie } from './flash.js'
+import { decodeAdminForm, toFormSnapshot } from './form-body.js'
+import type { AdminFormData } from './form-body.js'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { generateNonce, setSecurityHeaders, CSP_NONCE_PLACEHOLDER, generateCsrfToken, validateCsrfToken } from '@valencets/core/server'
@@ -76,6 +78,11 @@ function safeReadFormBody (req: IncomingMessage): ResultAsync<DocumentData, CmsE
   })
 }
 
+/** A collection's edit form, decoded per field type (multiselect, array, blocks, group). */
+function safeReadAdminForm (req: IncomingMessage, col: CollectionConfig): ResultAsync<AdminFormData, CmsError> {
+  return readStringBody(req).map((body) => decodeAdminForm(col.fields, new URLSearchParams(body)))
+}
+
 /** Raw form params, for forms that repeat a key (bulk `ids` checkboxes). */
 function safeReadFormParams (req: IncomingMessage): ResultAsync<URLSearchParams, CmsError> {
   return readStringBody(req).map((body) => new URLSearchParams(body))
@@ -100,11 +107,6 @@ interface FormSnapshot {
 function stripUndefined (data: DocumentData): DocumentData {
   const entries = Object.entries(data).filter((pair): pair is [string, Exclude<DocumentData[string], undefined>] => pair[1] !== undefined)
   return Object.fromEntries(entries) as DocumentData
-}
-
-/** Converts DocumentData values to strings for condition evaluation. */
-function toStringRecord (data: Omit<DocumentData, '_csrf'>): Record<string, string> {
-  return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)]))
 }
 
 function renderErrorPage (
@@ -517,7 +519,7 @@ export function createAdminRoutes (
         sendHtml(res, html)
       }),
       POST: wrap(async (req, res) => {
-        const bodyResult = await safeReadFormBody(req)
+        const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
           const token = freshCsrfToken()
           const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, {}, token, { type: 'error', text: 'Bad request' })
@@ -529,16 +531,16 @@ export function createAdminRoutes (
         const { _csrf, _action, ...data } = formData
         if (!submittedToken || !validateCsrf(submittedToken)) {
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, data as FormSnapshot, token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
           sendHtml(res, html, 403)
           return
         }
-        const zodSchema = generateConditionalSchema(col.fields, toStringRecord(data))
+        const zodSchema = generateConditionalSchema(col.fields, toFormSnapshot(data))
         const validation = zodSchema.safeParse(data)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, data as FormSnapshot, token, { type: 'error', text: `Validation failed: ${issues}` })
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Validation failed: ${issues}` })
           sendHtml(res, html, 400)
           return
         }
@@ -552,7 +554,7 @@ export function createAdminRoutes (
           },
           (err) => {
             const token = freshCsrfToken()
-            const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, data as FormSnapshot, token, { type: 'error', text: `Error: ${err.message}` })
+            const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${err.message}` })
             sendHtml(res, html, 400)
           }
         )
@@ -563,8 +565,8 @@ export function createAdminRoutes (
     if (hasConditionalFields) {
       routes.set(`/admin/${col.slug}/new/form-fields`, {
         POST: wrap(async (req, res) => {
-          const bodyResult = await safeReadFormBody(req)
-          const formData: Record<string, string> = bodyResult.isOk() ? bodyResult.value as Record<string, string> : {}
+          const bodyResult = await safeReadAdminForm(req, col)
+          const formData: Record<string, string> = bodyResult.isOk() ? toFormSnapshot(bodyResult.value) : {}
           const relationContext = await buildRelationContext(col)
           const fragment = renderFormFieldsFragment(col, formData, relationContext)
           res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -576,8 +578,8 @@ export function createAdminRoutes (
 
       routes.set(`/admin/${col.slug}/:id/form-fields`, {
         POST: wrap(async (req, res) => {
-          const bodyResult = await safeReadFormBody(req)
-          const formData: Record<string, string> = bodyResult.isOk() ? bodyResult.value as Record<string, string> : {}
+          const bodyResult = await safeReadAdminForm(req, col)
+          const formData: Record<string, string> = bodyResult.isOk() ? toFormSnapshot(bodyResult.value) : {}
           const relationContext = await buildRelationContext(col)
           const fragment = renderFormFieldsFragment(col, formData, relationContext)
           res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -712,7 +714,7 @@ export function createAdminRoutes (
       }),
       POST: wrap(async (req, res, ctx) => {
         const id = ctx.id ?? ''
-        const bodyResult = await safeReadFormBody(req)
+        const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
           const token = freshCsrfToken()
           const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id }, token, { type: 'error', text: 'Bad request' })
@@ -724,16 +726,16 @@ export function createAdminRoutes (
         const { _csrf, _action, ...data } = formData
         if (!submittedToken || !validateCsrf(submittedToken)) {
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...data } as FormSnapshot, token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
           sendHtml(res, html, 403)
           return
         }
-        const zodSchema = generateConditionalPartialSchema(col.fields, toStringRecord(data))
+        const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(data))
         const validation = zodSchema.safeParse(data)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...data } as FormSnapshot, token, { type: 'error', text: `Validation failed: ${issues}` })
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Validation failed: ${issues}` })
           sendHtml(res, html, 400)
           return
         }
@@ -749,7 +751,7 @@ export function createAdminRoutes (
           },
           (err) => {
             const token = freshCsrfToken()
-            const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...data } as FormSnapshot, token, { type: 'error', text: `Error: ${err.message}` })
+            const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Error: ${err.message}` })
             sendHtml(res, html, 400)
           }
         )
@@ -800,7 +802,7 @@ export function createAdminRoutes (
         POST: wrap(async (req, res, ctx) => {
           const id = ctx.id ?? ''
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          const bodyResult = await safeReadFormBody(req)
+          const bodyResult = await safeReadAdminForm(req, col)
           if (bodyResult.isErr()) {
             res.writeHead(bodyErrorStatus(bodyResult.error))
             res.end(JSON.stringify({ success: false, error: 'Bad request' }))
@@ -814,7 +816,7 @@ export function createAdminRoutes (
             return
           }
           const { _csrf, ...data } = formData
-          const zodSchema = generateConditionalPartialSchema(col.fields, toStringRecord(data))
+          const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(data))
           const validation = zodSchema.safeParse(data)
           const saveData = validation.success
             ? stripUndefined(validation.data as DocumentData)

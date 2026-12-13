@@ -1,6 +1,8 @@
 import { fromThrowable } from '@valencets/resultkit'
 import type { FieldConfig } from '../schema/field-types.js'
 import { escapeHtml } from './escape.js'
+import { toFormValue } from './form-body.js'
+import { flattenFields } from '../schema/field-utils.js'
 
 export interface RelationOption {
   readonly id: string
@@ -107,9 +109,23 @@ function renderRelation (f: FieldConfig, value: string, context?: RelationContex
   return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}"${req}>${emptyOpt}${optionTags}</select></label>`
 }
 
-function renderGroup (f: FieldConfig, _value: string, formData?: Record<string, string>): string {
-  const inner = 'fields' in f
-    ? f.fields.map(child => renderFieldInput(child, formData?.[child.name] ?? '', undefined, undefined, formData)).join('\n')
+const safeJsonParseValue = fromThrowable((text: string): unknown => JSON.parse(text), () => null)
+
+function parseGroupValue (value: string): { readonly [key: string]: unknown } {
+  if (!value) return {}
+  const result = safeJsonParseValue(value)
+  if (result.isErr()) return {}
+  const parsed = result.value
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? { ...parsed } : {}
+}
+
+// A group is one JSONB column: children read the group's own value and post as
+// `group[child]`, which decodeAdminForm rebuilds. Layout children are flattened, as the
+// group's schema flattens them.
+function renderGroup (f: FieldConfig, value: string): string {
+  const stored = parseGroupValue(value)
+  const inner = f.type === 'group'
+    ? flattenFields(f.fields).map(child => renderFieldInput({ ...child, name: `${f.name}[${child.name}]` }, toFormValue(stored[child.name]))).join('\n')
     : ''
   return `<fieldset><legend>${escapeHtml(f.label ?? f.name)}</legend>${inner}</fieldset>`
 }
@@ -191,15 +207,24 @@ function renderColorInput (f: FieldConfig, value: string): string {
   return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input class="form-input" type="color" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"${req}></label>`
 }
 
+function parseMultiselectValue (value: string): readonly string[] {
+  if (!value) return []
+  if (!value.startsWith('[')) return value.split(',')
+  const result = safeJsonParseValue(value)
+  if (result.isErr() || !Array.isArray(result.value)) return []
+  return result.value.map(v => String(v))
+}
+
+// The empty hidden input goes first so a post with nothing selected still names the field.
 function renderMultiselect (f: FieldConfig, value: string): string {
-  const selected = value ? value.split(',') : []
+  const selected = parseMultiselectValue(value)
   const options = 'options' in f
     ? f.options.map(o => {
       const sel = selected.includes(o.value) ? ' selected' : ''
       return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
     }).join('')
     : ''
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}" multiple>${options}</select></label>`
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input type="hidden" name="${escapeHtml(f.name)}" value=""><select class="form-select" name="${escapeHtml(f.name)}" multiple>${options}</select></label>`
 }
 
 function renderArrayField (f: FieldConfig, value: string): string {
@@ -277,7 +302,7 @@ export function renderFieldInput (f: FieldConfig, value: string, context?: Relat
   if (!renderer) return `<p>Unsupported field type: ${escapeHtml(f.type)}</p>`
   if (f.type === 'relation') return renderRelation(f, value, context)
   if (f.type === 'media') return renderMediaUpload(f, value, uploadContext)
-  if (f.type === 'group') return renderGroup(f, value, formData)
+  if (f.type === 'group') return renderGroup(f, value)
   if (f.type === 'tabs') return renderTabs(f, value, formData)
   if (f.type === 'row') return renderRow(f, value, formData)
   if (f.type === 'collapsible') return renderCollapsible(f, value, formData)

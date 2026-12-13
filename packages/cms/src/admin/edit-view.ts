@@ -5,10 +5,15 @@ import { CSP_NONCE_PLACEHOLDER } from '@valencets/core/server'
 import { renderFieldInput } from './field-renderers.js'
 import type { RelationContext } from './field-renderers.js'
 import { escapeHtml } from './escape.js'
+import { toFormValue } from './form-body.js'
+import { flattenFields } from '../schema/field-utils.js'
+
+// JSONB columns (array, blocks, multiselect, group, json) come back as arrays and objects.
+type DocValue = string | number | boolean | Date | null | undefined | readonly unknown[] | { readonly [key: string]: unknown }
 
 interface DocRow {
   readonly id?: string | undefined
-  readonly [key: string]: string | number | boolean | Date | null | undefined
+  readonly [key: string]: DocValue
 }
 
 function renderStatusBadge (status: string | null): string {
@@ -217,8 +222,9 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
   const hasConditionalFields = col.fields.some(f => f.condition !== undefined)
   const hasLocalizedFields = col.fields.some(f => f.localized)
   const localeTabs = localeConfig && hasLocalizedFields ? renderLocaleTabs(col, doc, localeConfig) : ''
+  // Layout fields (row, tabs, collapsible) have no column; their children do.
   const formData: Record<string, string> | null = doc
-    ? Object.fromEntries(col.fields.map(f => [f.name, String(doc[f.name] ?? '')]))
+    ? Object.fromEntries(flattenFields(col.fields).map(f => [f.name, toFormValue(doc[f.name])]))
     : null
 
   const ghostLayout = detectGhostLayout(col)
