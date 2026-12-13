@@ -11,7 +11,8 @@ Enabled via `graphql: true` in `valence.config.ts`. Repo-wide rules: root `AGENT
   keep in sync with codegen naming in `@valencets/valence`.
 - `resolver-builder.ts` — `buildCollectionResolvers`: resolvers delegate to the CMS **Local API**, so
   validation, hooks, and access control are identical to REST. Never query the pool directly here.
-- `handler.ts` — `createGraphQLHandler`/`createGraphQLRoutes`: `POST /graphql`, body-limited,
+- `handler.ts` — `createGraphQLHandler`/`createGraphQLRoutes`: `POST /graphql`. Bodies are read with cms
+  `safeReadBody` (1 MB cap; 413 above it, 400 on a broken or dropped stream, never a rejection),
   Result-based error mapping to GraphQL errors.
 
 ## Hard rules

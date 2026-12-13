@@ -39,7 +39,10 @@ src/
   Any identifier interpolated into SQL must pass `isValidIdentifier` / `isAllowedField`. Values are
   always `$n` parameters. The query builder does this for you; raw `safeQuery` is for auth/session paths.
 - **HTML:** every interpolated string in admin views goes through `escapeHtml()`. No exceptions.
-- **Bodies:** use `readStringBody`/`readRawBody` from `api/read-body.ts` (size-capped, Result-returning).
+- **Bodies:** use `readStringBody`/`readRawBody` from `api/read-body.ts` (size-capped, Result-returning,
+  settles on end, cap, error, abort and close). Over the cap (declared or streamed) the error code is
+  `PAYLOAD_TOO_LARGE`; answer it with `bodyErrorStatus(error)` (413, else 400). REST and login use
+  `sendBodyErrorJson` from `api/http-utils.ts`. Never `throw`/reject out of a body read.
 - **Auth:** media upload requires a validated `cms_session`; media serve is deliberately public.
   Session cookies: `httpOnly; SameSite=Lax; Secure` (Secure follows transport). CSRF token on all admin forms.
 - Admin views are plain HTML strings — no template engine, no client framework. Interactivity comes from

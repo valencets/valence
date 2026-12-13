@@ -444,7 +444,7 @@ result.match(
   (doc) => console.log('Found:', doc),
   (err) => {
     // err.code is one of:
-    // NOT_FOUND, INVALID_INPUT, VALIDATION_FAILED,
+    // NOT_FOUND, INVALID_INPUT, PAYLOAD_TOO_LARGE, VALIDATION_FAILED,
     // DUPLICATE_SLUG, UNAUTHORIZED, FORBIDDEN, INTERNAL
     console.error(err.code, err.message)
   }

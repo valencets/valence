@@ -43,7 +43,8 @@ admin routes → REST routes → store routes → static `public/` (containment 
 
 Every body the pipeline buffers has a cap and settles when the client drops: action form posts
 `server.maxBodyBytes` (default 1 MB, `readActionBody` in action.ts), store mutations 256 KB
-(store-wiring.ts), cms REST/admin 1 MB and media uploads their own cap (cms `readRawBody`). The Content-Length pre-check (10 MB,
+(store-wiring.ts), cms REST/admin and `POST /graphql` 1 MB and media uploads 10 MB (cms `readRawBody`,
+all answer 413 over the cap). The Content-Length pre-check (10 MB,
 POST/PATCH only) is a coarse first gate, not the cap. New body readers must do the same: no
 uncapped `req.on('data')`, and a rejected read inside the async request callback is an unhandled
 rejection that stops the process.
