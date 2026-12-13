@@ -21,7 +21,8 @@ src/
 ├── api/           # local-api.ts (programmatic CRUD, shares validation/hooks/access),
 │                  # rest-api.ts (/api/:slug CRUD + bulk), read-body.ts (size-limited), openapi.ts
 ├── admin/         # server-rendered admin: layout.ts (shell), list/edit/login/revision/analytics views,
-│                  # field-renderers.ts (FieldConfig → HTML input), escape.ts (escapeHtml — use it ALWAYS),
+│                  # field-renderers.ts (FieldConfig → HTML input), form-body.ts (form post → field values),
+│                  # escape.ts (escapeHtml — use it ALWAYS),
 │                  # editor/ (Tiptap bundle — the ONLY third-party browser JS, admin-only)
 ├── media/         # upload-handler (auth required), serve-handler (public), image-processor (Sharp),
 │                  # storage-adapter (pluggable, see plugin-cloud-storage)
@@ -50,11 +51,18 @@ src/
 
 ## Adding a field type (7 steps, TDD each)
 
+Admin forms post `application/x-www-form-urlencoded`. `decodeAdminForm` keeps one string per key
+except for multiselect (every value, after an empty marker), array and blocks (the JSON their hidden
+input carries) and group (rebuilt from `group[child]` inputs). Nested inputs (group children, block
+children) never use a bare child name, or they would post as a collection field.
+
 1. `schema/field-types.ts` — add to `FieldType` const + discriminated union
 2. `schema/fields.ts` — factory function
 3. `db/column-map.ts` — PG column mapping
 4. `validation/zod-generator.ts` — Zod schema builder
-5. `admin/field-renderers.ts` — HTML renderer
+5. `admin/field-renderers.ts` — HTML renderer. If the value is not a single string (JSONB: arrays,
+   objects), also teach `admin/form-body.ts` how the form posts it, and add the type to
+   `tests/integration/admin-form-fields.integration.test.ts`, which saves the rendered form back
 6. `schema/infer.ts` — TS type mapping
 7. Check codegen output in `@valencets/valence` (`codegen/type-generator.ts`) still maps the type
 
