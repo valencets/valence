@@ -249,6 +249,26 @@ describe('validateDbConfig extended validation', () => {
 })
 
 describe('mapPostgresError', () => {
+  it('never returns an empty message for a refused connection (Node AggregateError)', () => {
+    const refused = Object.assign(
+      new AggregateError([
+        Object.assign(new Error('connect ECONNREFUSED ::1:5432'), { code: 'ECONNREFUSED' }),
+        Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' })
+      ], ''),
+      { code: 'ECONNREFUSED' }
+    )
+    const result = mapPostgresError(refused)
+    expect(result.code).toBe('CONNECTION_FAILED')
+    expect(result.message).toContain('ECONNREFUSED')
+    expect(result.message).toContain('5432')
+  })
+
+  it('falls back to the error code when a message is empty', () => {
+    const result = mapPostgresError(Object.assign(new Error(''), { code: 'ENOTFOUND' }))
+    expect(result.code).toBe('CONNECTION_FAILED')
+    expect(result.message).toContain('ENOTFOUND')
+  })
+
   it('maps PG 28000 to AUTH_FAILED', () => {
     const pgError = Object.assign(new Error('auth failed'), { code: '28000' })
     const result = mapPostgresError(pgError)
