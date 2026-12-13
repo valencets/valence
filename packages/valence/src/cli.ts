@@ -498,41 +498,18 @@ CREATE TABLE IF NOT EXISTS "store_states" (
   }
 
   if (doMigrate) {
-    let baseMigrated = false
     for (const target of migrationTargets(dbAnswers)) {
       log(`Running migrations on "${target.database}"...`)
       const migrated = await runMigrationsForProject(dir, target)
-      if (migrated) {
-        log('Migrations applied.')
-        if (target.database === dbName) baseMigrated = true
-      } else {
+      if (!migrated) {
         log('Warning: migrations failed. Run "valence migrate" after fixing your database connection.')
         failures.push(`migrations failed on ${target.database} — run \`valence migrate\` after fixing the connection`)
+        continue
       }
-    }
-    if (baseMigrated) {
-      if (doSeed) {
-        log('Seeding initial data...')
-        const seedPool = createPool({
-          host: dbHost,
-          port: Number(dbPort),
-          database: dbName,
-          username: dbUser,
-          password: dbPassword,
-          max: 5,
-          idle_timeout: 10,
-          connect_timeout: 10
-        })
-        const seedResult = await ResultAsync.fromPromise(
-          (async () => { await seedDatabase(seedPool); await closePool(seedPool) })(),
-          () => null
-        )
-        if (seedResult.isOk()) {
-          log('Seed data inserted.')
-        } else {
-          log('Warning: seed data insertion failed. The database may already have data.')
-        }
-      }
+      log('Migrations applied.')
+      // Seed every database that migrated: valence dev reads the _dev one,
+      // so seeding only the base left the welcome post invisible in dev.
+      if (doSeed) await seedTarget(target)
     }
   }
 
@@ -1405,6 +1382,14 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
 
   log(`Applied ${result.value} migration(s).`)
   return true
+}
+
+async function seedTarget (target: DbConfig): Promise<void> {
+  log(`Seeding "${target.database}"...`)
+  const seedPool = createPool(target)
+  const seedResult = await ResultAsync.fromPromise(seedDatabase(seedPool), () => null)
+  await closePool(seedPool)
+  log(seedResult.isOk() ? 'Seed data inserted.' : 'Warning: seed data insertion failed. The database may already have data.')
 }
 
 export async function seedDatabase (pool: DbPool): Promise<void> {
