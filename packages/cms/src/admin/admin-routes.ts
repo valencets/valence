@@ -621,6 +621,33 @@ export function createAdminRoutes (
       })
     })
 
+    routes.set(`/admin/${col.slug}/:id/unpublish`, {
+      POST: wrap(async (req, res, ctx) => {
+        const id = ctx.id ?? ''
+        const editUrl = `/admin/${col.slug}/${id}/edit`
+        const bodyResult = await safeReadFormBody(req)
+        if (bodyResult.isErr()) {
+          setFlashCookie(res, { type: 'error', text: 'Bad request' })
+          res.writeHead(400, { Location: editUrl })
+          res.end()
+          return
+        }
+        const submittedToken = String(bodyResult.value._csrf ?? '')
+        if (!submittedToken || !validateCsrf(submittedToken)) {
+          setFlashCookie(res, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+          res.writeHead(403, { Location: editUrl })
+          res.end()
+          return
+        }
+        const result = await api.unpublish({ collection: col.slug, id })
+        setFlashCookie(res, result.isOk()
+          ? { type: 'success', text: `${col.labels?.singular ?? col.slug} unpublished` }
+          : { type: 'error', text: result.error.message })
+        res.writeHead(302, { Location: editUrl })
+        res.end()
+      })
+    })
+
     routes.set(`/admin/${col.slug}/bulk`, {
       POST: wrap(async (req, res) => {
         const bodyResult = await safeReadFormParams(req)
