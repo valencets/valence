@@ -165,6 +165,7 @@ export interface CmsError {
 export const CmsErrorCode: Readonly<{
     readonly NOT_FOUND: "NOT_FOUND";
     readonly INVALID_INPUT: "INVALID_INPUT";
+    readonly PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE";
     readonly VALIDATION_FAILED: "VALIDATION_FAILED";
     readonly DUPLICATE_SLUG: "DUPLICATE_SLUG";
     readonly UNAUTHORIZED: "UNAUTHORIZED";

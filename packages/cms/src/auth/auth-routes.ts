@@ -6,7 +6,7 @@ import type { RestRouteEntry } from '../api/rest-api.js'
 import type { IncomingMessage } from 'node:http'
 import type { DocumentData } from '../db/query-builder.js'
 import { z } from 'zod'
-import { sendApiJson, sendErrorJson, safeReadBody, safeJsonParse } from '../api/http-utils.js'
+import { sendApiJson, sendErrorJson, sendBodyErrorJson, safeReadBody, safeJsonParse } from '../api/http-utils.js'
 import { verifyPassword } from './password.js'
 import { createRateLimiter } from './rate-limit.js'
 import { parseCookie } from './cookie.js'
@@ -62,7 +62,7 @@ export function createAuthRoutes (
   routes.set('/api/users/login', {
     POST: async (req, res) => {
       const bodyResult = await safeReadBody(req)
-      if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+      if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
       const parseResult = await safeJsonParse(bodyResult.value)
       if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
 

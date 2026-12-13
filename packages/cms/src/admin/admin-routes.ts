@@ -27,7 +27,7 @@ import { saveRevision, getRevisions, getRevision } from '../db/revision-queries.
 import { safeQuery } from '../db/safe-query.js'
 import { getValidFieldNames, isAllowedField } from '../db/sql-sanitize.js'
 import type { PaginatedResult } from '../db/query-types.js'
-import { readStringBody } from '../api/read-body.js'
+import { readStringBody, bodyErrorStatus } from '../api/read-body.js'
 import { createRateLimiter } from '../auth/rate-limit.js'
 import { generateConditionalSchema, generateConditionalPartialSchema } from '../validation/zod-generator.js'
 import { setFlashCookie, readFlash, clearFlashCookie } from './flash.js'
@@ -250,7 +250,7 @@ export function createAdminRoutes (
       if (bodyResult.isErr()) {
         const token = freshCsrfToken()
         const html = renderLoginPage({ error: 'Bad request', csrfToken: token })
-        sendHtml(res, html, 400)
+        sendHtml(res, html, bodyErrorStatus(bodyResult.error))
         return
       }
       const formData = bodyResult.value
@@ -521,7 +521,7 @@ export function createAdminRoutes (
         if (bodyResult.isErr()) {
           const token = freshCsrfToken()
           const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, {}, token, { type: 'error', text: 'Bad request' })
-          sendHtml(res, html, 400)
+          sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
         }
         const formData = bodyResult.value
@@ -594,7 +594,7 @@ export function createAdminRoutes (
         const bodyResult = await safeReadFormBody(req)
         if (bodyResult.isErr()) {
           setFlashCookie(res, { type: 'error', text: 'Bad request' })
-          res.writeHead(400, { Location: `/admin/${col.slug}/${id}/edit` })
+          res.writeHead(bodyErrorStatus(bodyResult.error), { Location: `/admin/${col.slug}/${id}/edit` })
           res.end()
           return
         }
@@ -629,7 +629,7 @@ export function createAdminRoutes (
         const bodyResult = await safeReadFormBody(req)
         if (bodyResult.isErr()) {
           setFlashCookie(res, { type: 'error', text: 'Bad request' })
-          res.writeHead(400, { Location: editUrl })
+          res.writeHead(bodyErrorStatus(bodyResult.error), { Location: editUrl })
           res.end()
           return
         }
@@ -653,7 +653,7 @@ export function createAdminRoutes (
       POST: wrap(async (req, res) => {
         const bodyResult = await safeReadFormParams(req)
         if (bodyResult.isErr()) {
-          res.writeHead(400, { Location: `/admin/${col.slug}` })
+          res.writeHead(bodyErrorStatus(bodyResult.error), { Location: `/admin/${col.slug}` })
           res.end()
           return
         }
@@ -716,7 +716,7 @@ export function createAdminRoutes (
         if (bodyResult.isErr()) {
           const token = freshCsrfToken()
           const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id }, token, { type: 'error', text: 'Bad request' })
-          sendHtml(res, html, 400)
+          sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
         }
         const formData = bodyResult.value
@@ -802,7 +802,7 @@ export function createAdminRoutes (
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           const bodyResult = await safeReadFormBody(req)
           if (bodyResult.isErr()) {
-            res.writeHead(400)
+            res.writeHead(bodyErrorStatus(bodyResult.error))
             res.end(JSON.stringify({ success: false, error: 'Bad request' }))
             return
           }

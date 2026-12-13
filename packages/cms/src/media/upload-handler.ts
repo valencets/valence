@@ -10,7 +10,7 @@ import type { ImageSize, UploadConfig } from './media-config.js'
 import type { StorageAdapter } from './storage-adapter.js'
 import { processImageSizes } from './image-processor.js'
 import type { ProcessedImage } from './image-processor.js'
-import { readRawBody } from '../api/read-body.js'
+import { readRawBody, bodyErrorStatus } from '../api/read-body.js'
 
 const MAX_UPLOAD_BYTES = 10_485_760
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
@@ -261,7 +261,7 @@ export function createUploadHandler (
 
     const bodyResult = await readRawBody(req, MAX_UPLOAD_BYTES)
     if (bodyResult.isErr()) {
-      sendError(res, 400, bodyResult.error.message)
+      sendError(res, bodyErrorStatus(bodyResult.error), bodyResult.error.message)
       return
     }
 

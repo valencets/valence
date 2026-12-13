@@ -3,7 +3,7 @@ import type { DbPool } from '@valencets/db'
 import type { CollectionRegistry, GlobalRegistry } from '../schema/registry.js'
 import type { ResultAsync } from '@valencets/resultkit'
 import { createLocalApi } from './local-api.js'
-import { sendApiJson, sendErrorJson, safeReadBody, safeJsonParse } from './http-utils.js'
+import { sendApiJson, sendErrorJson, sendBodyErrorJson, safeReadBody, safeJsonParse } from './http-utils.js'
 import type { DocumentData } from '../db/query-builder.js'
 import { generateZodSchema, generatePartialSchema, generateDraftSchema } from '../validation/zod-generator.js'
 import type { CollectionConfig } from '../schema/collection.js'
@@ -292,7 +292,7 @@ export function createRestRoutes (
         const locale = parseLocaleFromUrl(url)
         if (!validateLocale(locale, validLocaleCodes, res)) return
         const bodyResult = await safeReadBody(req)
-        if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+        if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
         const parseResult = await safeJsonParse(bodyResult.value)
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
         const urlParams = parseUrlParams(url)
@@ -338,7 +338,7 @@ export function createRestRoutes (
         const locale = parseLocaleFromUrl(url)
         if (!validateLocale(locale, validLocaleCodes, res)) return
         const bodyResult = await safeReadBody(req)
-        if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+        if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
         const parseResult = await safeJsonParse(bodyResult.value)
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
         const validation = safePatchSchema.safeParse(parseResult.value)
@@ -398,7 +398,7 @@ export function createRestRoutes (
         const user = await authenticateRequest(req, pool)
         if (!requireJsonContentType(req, res)) return
         const bodyResult = await safeReadBody(req)
-        if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+        if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
         const parseResult = await safeJsonParse(bodyResult.value)
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
 
