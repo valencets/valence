@@ -1,0 +1,87 @@
+# Changelog
+
+Changes that matter to people who use the Valence packages. Packages are versioned and
+published separately; each entry names the package it belongs to.
+
+## Unreleased
+
+Everything on top of `master` at 8ecf533 (cms 0.13.0, core 0.6.0, db 0.3.0, graphql 0.1.1,
+reactive 0.3.0, telemetry 0.3.1, ui 0.4.0, valence 0.18.0). All packages are 0.x, so each
+breaking change below calls for a minor bump of its package.
+
+### Breaking changes and how to upgrade
+
+**@valencets/graphql: generated type names carry the collection prefix.** Select enums, group
+types, array item types and block types used to be named after the field alone, so two
+collections with a `status` select collided on one `status_enum`. They are now prefixed with the
+owning collection type (the singular, capitalized slug) and the parent field path: on a `posts`
+collection, `status_enum` becomes `Post_status_enum` and `seo_group` becomes `Post_seo_group`; on
+`orders`, `items_item` becomes `Order_items_item`; on `pages`, a block type becomes
+`Page_content_hero_block`. Update queries, fragments and generated client types that name these
+types. Collection types themselves (`Post`, `PostInput`) keep their names.
+
+**@valencets/graphql: list queries are paged like REST.** A list query without `limit` used to
+return every row; it now returns 25. `limit` is clamped to 1..100 and `page` to 1 or more. Page
+through larger sets with `page`.
+
+**@valencets/graphql: drafts stay out of GraphQL.** By-ID and list queries return published
+documents only on collections with `versions: { drafts: true }`; there is no draft option yet.
+Use the REST API with a CMS session to read drafts (below).
+
+**@valencets/cms: drafts over REST need a session.** On a collection with
+`versions: { drafts: true }`, `GET /api/:collection?draft=true` used to include drafts for any
+caller that passed the collection's `read` access, including anonymous callers when `read` was
+public. `?draft=true` now takes effect only with a valid CMS session; without one the list stays
+published-only. `GET /api/:collection/:id` was published-only and had no way to return a draft;
+it now accepts `?draft=true` under the same rule. In the Local API, `findByID` returns published
+documents only unless you pass `includeDrafts: true` (the admin does this for its edit page).
+`update`, `publish` and `delete` by ID now reach drafts, which fixes saving and
+publishing a draft from the admin (#376).
+
+**@valencets/cms: new error code `CmsErrorCode.PAYLOAD_TOO_LARGE`.** Code that maps every
+`CmsErrorCode` (an exhaustive lookup table or `Record<CmsErrorCode, ...>`) must add it.
+
+**@valencets/cms: request bodies are capped.** REST create, update and bulk bodies, login and
+every admin form post are read up to 1 MB; media uploads up to 10 MB. A larger body, or a
+`Content-Length` over the cap, gets 413 with `Connection: close`. The body reader also settles
+(400) when the client goes away before or during the read, where it used to wait forever.
+
+**@valencets/valence: `readRequestBody` is capped at 1 MB.** It takes an optional `maxBytes`
+(default `DEFAULT_ACTION_MAX_BODY_BYTES`, 1 MB) and rejects a larger body or a dropped
+connection. `readActionBody` returns the same as a `Result` instead of rejecting. Action form
+posts follow `server.maxBodyBytes` (default 1 MB) and get 413 above it.
+
+**@valencets/valence: new required members on context and config types.** `LoaderContext`,
+`ActionContext` and `OnServerContext` gained `readStoreState`, and
+`ResolvedValenceConfig['server']` gained `maxBodyBytes`. Apps that only receive these objects
+need no change. Code that builds them by hand (test doubles, custom servers) must add the
+members, for example `readStoreState: async () => null` and `maxBodyBytes: 1_048_576`.
+
+**@valencets/valence: `valence start` defaults to `NODE_ENV=production`.** It used to run with
+whatever `NODE_ENV` was set, and with none set it read `DB_NAME_DEV` (or `<DB_NAME>_dev`). It now
+sets `NODE_ENV=production` when it is unset, so it uses `DB_NAME`. Run
+`NODE_ENV=production valence migrate` before the first `valence start`, or set `NODE_ENV`
+yourself to keep the old database.
+
+**@valencets/db: refused connections report `CONNECTION_FAILED`.** Network errors such as
+`ECONNREFUSED` map to `DbErrorCode.CONNECTION_FAILED` with a readable message. Code that matched
+the previous code for these errors must match `CONNECTION_FAILED`.
+
+**@valencets/telemetry: beacon bodies are capped at 64 KB.** A body over `maxBodyBytes`
+(default `DEFAULT_BEACON_MAX_BYTES`, 64 KB) gets 413; it is the one answer that is not 200.
+
+### Fixes and additions
+
+- cms: the admin saves array, blocks, multiselect and group fields (#389); block inputs no
+  longer overwrite collection fields; bulk actions read every checked id; the unpublish route is
+  registered; the query builder accepts fields nested in layout fields.
+- core: `readBody` and the body-limit middleware settle and close the connection the same way.
+- reactive: signal cycles stop after a bounded number of passes; computeds are marked dirty
+  before any effect runs.
+- telemetry: stream errors settle the read.
+- ui: `validateTheme` and the theme token lists are exported from the package entry.
+- valence: `readStoreState` reads store state from loaders, actions and `onServer` routes;
+  `server.maxBodyBytes` sets the action form post cap; `valence init` creates databases over SQL,
+  seeds every database it migrates, mints `CMS_SECRET` with `crypto.randomBytes` and builds
+  cleanly; `--help` works per command; `user:create` takes piped answers and hides the password;
+  `valence migrate` names the database it targets.

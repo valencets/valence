@@ -200,6 +200,7 @@ These constraints aren't ceremony. They're the reason a one-person team can hold
 - [CMS Guide](packages/cms/docs/guide.md)
 - [Developer Guide](docs/DEVELOPER-GUIDE.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Changelog](CHANGELOG.md) — breaking changes and upgrade notes per package
 - [Agent guide](AGENTS.md) — orientation for coding agents (`packages/*/AGENTS.md` for per-package maps)
 
 ## Contributing
