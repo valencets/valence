@@ -57,6 +57,15 @@ function extractDocs (data: DocumentRow[] | PaginatedResult<DocumentRow>): reado
   return (data as PaginatedResult<DocumentRow>).docs
 }
 
+// Same bounds as the REST list endpoint, so GraphQL cannot be used to dump a table
+const DEFAULT_PER_PAGE = 25
+const MAX_PER_PAGE = 100
+
+function clampInt (value: number | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback
+  return Math.min(Math.max(min, Math.trunc(value)), max)
+}
+
 function buildListResolver (
   api: LocalApi,
   slug: string
@@ -64,8 +73,8 @@ function buildListResolver (
   return async (_source, args: ListArgs) => {
     const findArgs: Parameters<LocalApi['find']>[0] = {
       collection: slug,
-      page: args.page,
-      perPage: args.limit,
+      page: clampInt(args.page, 1, 1, Number.MAX_SAFE_INTEGER),
+      perPage: clampInt(args.limit, DEFAULT_PER_PAGE, 1, MAX_PER_PAGE),
       search: args.search,
       locale: args.locale,
       orderBy: buildOrderBy(args.sort, args.dir)
