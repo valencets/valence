@@ -132,21 +132,25 @@ That config gives you: `posts` and `users` tables in Postgres, a server-rendered
 
 ## Quick Start
 
+You need Node 22 or newer and a running Postgres 16 (`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16` works).
+
 ```bash
 npx @valencets/valence init my-site
 cd my-site
-pnpm dev
+npm run user:create   # your admin login
+npm run dev
 ```
 
 The init wizard walks you through:
 
-- **Database** -- name, user, password (creates the DB and runs migrations)
-- **Admin user** -- email + password for the admin panel (role set to `admin`)
-- **Seed data** -- optional sample post to start with
-- **Framework** -- plain HTML templates, Astro, or bring your own
+- **Database** -- host, port, name, user, password. Init creates `<name>` and `<name>_dev` over SQL (no `createdb` needed) and runs migrations on both
+- **Seed data** -- optional welcome post, in both databases
+- **Framework** -- plain HTML templates, Astro (adds the `astro` dependency; wiring it up is yours), or bring your own
 - **Git** -- initializes a repo with the first commit
 
-Init also generates a `src/` directory with Feature-Sliced Design structure, typed entity interfaces, and API clients derived from your collections. Pass `--yes` to skip prompts and accept defaults (useful for CI).
+Init does not create a user. `valence user:create` does: it asks for email, password (hidden) and name, or reads them from piped stdin one per line, and gives the user the `admin` role. It writes to `<name>_dev` unless `NODE_ENV=production`.
+
+Init also generates a `src/` directory with Feature-Sliced Design structure, typed entity interfaces, and API clients derived from your collections. Pass `--yes` to skip prompts and accept defaults (useful for CI). `valence <command> --help` describes each command.
 
 By default, generated apps assume local Postgres with `DB_PASSWORD=postgres`. If you need TLS, set:
 
@@ -156,7 +160,7 @@ By default, generated apps assume local Postgres with `DB_PASSWORD=postgres`. If
 
 `verify-ca` and `verify-full` require a root certificate.
 
-Open `http://localhost:3000/admin` to sign in. Open `http://localhost:3000` for the landing page.
+Open `http://localhost:3000/admin` to sign in with the user from `user:create`. Open `http://localhost:3000` for the site. See [Using Valence](../../docs/USING-VALENCE.md) for the whole app lifecycle.
 
 ## What You Get
 

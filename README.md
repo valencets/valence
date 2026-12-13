@@ -97,13 +97,24 @@ That one file yields: `posts` and `users` tables with migrations, a server-rende
 
 ## Quick start
 
+You need Node 22 or newer and a Postgres 16 server. No Postgres yet? Docker gives you one:
+
 ```bash
-npx @valencets/valence init my-site
-cd my-site
-pnpm dev
+docker run -d --name valence-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
 ```
 
-The wizard walks through database setup and options; it works identically in a terminal, a heredoc, or CI. Pass `--yes` for defaults, with granular `--no-install`, `--no-db`, `--no-migrate`, `--no-seed`, `--no-git` skips. Open `http://localhost:3000/admin` to sign in.
+Then:
+
+```bash
+npx @valencets/valence init my-site   # asks for database details; Enter keeps each default
+cd my-site
+npm run user:create                   # your admin login: email, password (hidden), name
+npm run dev
+```
+
+Open `http://localhost:3000` for the site and `http://localhost:3000/admin` to sign in with the user you just created. Init creates two databases, `my_site` for production and `my_site_dev` for `npm run dev`, migrates both and adds a welcome post. It installs with whichever package manager ran it (`pnpm dlx` gives you pnpm) and its closing message says which commands to run. Pass `--yes` for defaults, with granular `--no-install`, `--no-db`, `--no-migrate`, `--no-seed`, `--no-git` skips; `valence init --help` lists them. It works the same in a terminal, a heredoc, or CI.
+
+Next: [Using Valence](docs/USING-VALENCE.md) covers databases, users, dev versus production, and deploying.
 
 ## State without a framework
 
@@ -177,7 +188,8 @@ These constraints aren't ceremony. They're the reason a one-person team can hold
 
 ## Documentation
 
-- [Getting Started](docs/GETTING-STARTED.md)
+- [Using Valence](docs/USING-VALENCE.md) — building an app: databases, users, dev and production, commands
+- [Getting Started](docs/GETTING-STARTED.md) — working on the framework itself
 - [Architecture](docs/ARCHITECTURE.md)
 - [Stores & shared state](docs/STORES.md)
 - [CMS Guide](packages/cms/docs/guide.md)
