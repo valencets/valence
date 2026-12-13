@@ -421,6 +421,50 @@ describe('multi-signal computed propagation', () => {
   })
 })
 
+describe('glitch-free propagation (#384)', () => {
+  it('an effect reading a signal and a computed of it sees one consistent state per write', () => {
+    const a = signal(1)
+    const doubled = computed(() => a.value * 2)
+    const seen: string[] = []
+    const dispose = effect(() => { seen.push(`a=${a.value} doubled=${doubled.value}`) })
+
+    a.value = 2
+
+    expect(seen).toEqual(['a=1 doubled=2', 'a=2 doubled=4'])
+    dispose()
+  })
+
+  it('stays consistent through a chain of computeds', () => {
+    const a = signal(1)
+    const b = computed(() => a.value + 1)
+    const c = computed(() => b.value * 10)
+    const seen: string[] = []
+    const dispose = effect(() => { seen.push(`${a.value}/${b.value}/${c.value}`) })
+
+    a.value = 5
+
+    expect(seen).toEqual(['1/2/20', '5/6/60'])
+    dispose()
+  })
+
+  it('a computed read inside batch() reflects writes made earlier in the batch', () => {
+    const a = signal(1)
+    const doubled = computed(() => a.value * 2)
+    let observed = 0
+    const dispose = effect(() => { observed = doubled.value })
+    let inside = 0
+
+    batch(() => {
+      a.value = 3
+      inside = doubled.value
+    })
+
+    expect(inside).toBe(6)
+    expect(observed).toBe(6)
+    dispose()
+  })
+})
+
 describe('disposal edge cases', () => {
   it('double dispose is safe', () => {
     const s = signal(0)
