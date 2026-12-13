@@ -41,7 +41,13 @@ import { defineConfig, collection, field } from '@valencets/valence'
 import { field as storeField } from '@valencets/store'
 
 export default defineConfig({
-  db: { /* postgres connection */ },
+  db: {
+    host: process.env.DB_HOST ?? 'localhost',
+    port: Number(process.env.DB_PORT ?? 5432),
+    database: process.env.DB_NAME ?? 'mysite',
+    username: process.env.DB_USER ?? 'postgres',
+    password: process.env.DB_PASSWORD ?? 'postgres'
+  },
   server: { port: 3000 },
 
   collections: [
@@ -88,12 +94,11 @@ export default defineConfig({
   }],
 
   admin: { pathPrefix: '/admin', requireAuth: true },
-  graphql: true,
   telemetry: { enabled: true, endpoint: '/api/telemetry', siteId: 'mysite' }
 })
 ```
 
-That one file yields: `posts` and `users` tables with migrations, a server-rendered admin panel with drafts, revision history, and Argon2id session auth, a REST API at `/api/posts`, a GraphQL endpoint, typed routes with loaders and actions, generated entity interfaces and API clients, a live `cart` shared across the visitor's tabs and server restarts, and first-party analytics running entirely in your Postgres.
+That one file yields: `posts` and `users` tables with migrations, a server-rendered admin panel with drafts, revision history, and Argon2id session auth, a REST API at `/api/posts`, typed routes with loaders and actions, generated entity interfaces and API clients, a live `cart` shared across the visitor's tabs and server restarts, and an analytics dashboard that reads first-party telemetry from your own Postgres. (`valence dev` and `valence start` do not yet mount the telemetry beacon endpoint or a GraphQL endpoint; see [Known gaps](docs/USING-VALENCE.md#known-gaps).)
 
 ## Quick start
 
@@ -147,13 +152,13 @@ Pages bind to stores declaratively — the store is named once on a container an
 
 **Admin panel** — server-rendered at `/admin`: Tiptap rich text, draft versioning with diff view, autosave, live preview, bulk operations, Sharp image processing. CSRF-protected forms, Argon2id sessions.
 
-**API layer** — REST with Zod validation and collection-level `access` control, auto-generated GraphQL, a Local API sharing the same validation and hooks, and Postgres full-text search.
+**API layer** — REST with Zod validation and collection-level `access` control, a GraphQL schema generated from collections (`@valencets/graphql`, not yet mounted by the CLI), a Local API sharing the same validation and hooks, and Postgres full-text search.
 
 **Routing** — `src/pages/` file routing, loaders and actions, an `onServer` escape hatch for custom endpoints and WebSockets, view transitions.
 
 **Frontend** — 23 dependency-free, ARIA-compliant Web Components with OKLCH design tokens and light/dark theming (`<html data-theme="dark">`); a signals package with two-way DOM bindings that work on native inputs and ValElements alike; typed entity clients and store modules regenerated on every config change.
 
-**Telemetry** — first-party analytics in your own Postgres. `data-telemetry-*` attributes, a pre-allocated ring buffer on the client, `sendBeacon` flushes, daily aggregation. No third-party scripts, ever.
+**Telemetry** — first-party analytics in your own Postgres. `data-telemetry-*` attributes, a pre-allocated ring buffer on the client, `sendBeacon` flushes, daily aggregation. No third-party scripts, ever. The client engine (`@valencets/core`) and the ingestion handler (`@valencets/telemetry`) exist; `valence dev`/`start` do not wire them into pages yet.
 
 **Security** — Argon2id, CSRF double-submit, `httpOnly`/`Secure`/`SameSite` sessions, HMAC-signed anonymous store sessions, path-traversal protection, parameterized SQL everywhere, CodeQL and Socket audits in CI.
 
