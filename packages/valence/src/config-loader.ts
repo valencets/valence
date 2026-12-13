@@ -24,6 +24,10 @@ export async function registerTsxLoader (): Promise<void> {
 
 export interface UserConfig {
   readonly collections: ReadonlyArray<CollectionConfig>
+  // Only the server settings the request pipeline needs; port and host come from the environment.
+  readonly server: {
+    readonly maxBodyBytes?: number | undefined
+  }
   readonly admin?: {
     readonly requireAuth?: boolean | undefined
   } | undefined
@@ -120,6 +124,7 @@ export async function loadUserConfig (): Promise<UserConfig | null> {
     if (result && typeof result.isOk === 'function' && result.isOk()) {
       return {
         collections: result.value?.collections ?? [],
+        server: { maxBodyBytes: result.value?.server?.maxBodyBytes },
         admin: result.value?.admin,
         telemetry: result.value?.telemetry,
         // onServer, routes, and stores contain functions and can only be
@@ -149,6 +154,7 @@ async function loadViaSubprocess (configPath: string): Promise<UserConfig | null
     '        slug: c.slug, labels: c.labels, auth: c.auth, upload: c.upload,',
     '        timestamps: c.timestamps, fields: c.fields',
     '      })),',
+    '      server: { maxBodyBytes: r.value.server?.maxBodyBytes },',
     '      admin: r.value.admin,',
     '      telemetry: r.value.telemetry',
     '    }));',
@@ -178,11 +184,11 @@ async function loadViaSubprocess (configPath: string): Promise<UserConfig | null
 
   const parseResult = safeJsonParseConfig(output)
   if (parseResult.isErr() || parseResult.value === null) return null
-  const parsed = parseResult.value as { collections: import('@valencets/cms').CollectionConfig[]; admin?: UserConfig['admin']; telemetry?: UserConfig['telemetry'] }
+  const parsed = parseResult.value as { collections: import('@valencets/cms').CollectionConfig[]; server?: UserConfig['server']; admin?: UserConfig['admin']; telemetry?: UserConfig['telemetry'] }
 
   // Re-hydrate through collection() to get proper CollectionConfig objects.
   // onServer and routes cannot be recovered from the subprocess — functions are not serialisable.
   const { collection: col } = await import('@valencets/cms')
   const collections = parsed.collections.map((c) => col(c))
-  return { collections, admin: parsed.admin, telemetry: parsed.telemetry }
+  return { collections, server: { maxBodyBytes: parsed.server?.maxBodyBytes }, admin: parsed.admin, telemetry: parsed.telemetry }
 }

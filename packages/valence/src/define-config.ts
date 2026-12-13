@@ -5,6 +5,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { DbPool } from '@valencets/db'
 import type { CmsInstance, CollectionConfig } from '@valencets/cms'
 import { validateCollections } from './validate-collections.js'
+import { DEFAULT_ACTION_MAX_BODY_BYTES } from './action.js'
 import type { StoreInput, StoreState } from '@valencets/store'
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>) => void | Promise<void>
@@ -97,6 +98,8 @@ export interface ValenceConfig {
   readonly server: {
     readonly port: number
     readonly host?: string | undefined
+    /** Largest form post a loader/action route buffers, in bytes; larger posts get 413. Defaults to 1 MB. */
+    readonly maxBodyBytes?: number | undefined
   }
   readonly collections: ReadonlyArray<CollectionConfig>
   readonly telemetry?: {
@@ -144,6 +147,7 @@ export interface ResolvedValenceConfig {
   readonly server: {
     readonly port: number
     readonly host: string
+    readonly maxBodyBytes: number
   }
   readonly collections: ReadonlyArray<CollectionConfig>
   readonly telemetry?: {
@@ -208,7 +212,8 @@ const configSchema = z.object({
   db: dbSchema,
   server: z.object({
     port: z.number().int().min(1).max(65535),
-    host: z.string().min(1).optional()
+    host: z.string().min(1).optional(),
+    maxBodyBytes: z.number().int().min(1).optional()
   }),
   collections: z.array(collectionSchema),
   telemetry: z.object({
@@ -277,7 +282,8 @@ export function defineConfig (config: ValenceConfig): Result<ResolvedValenceConf
     },
     server: {
       port: data.server.port,
-      host: data.server.host ?? '0.0.0.0'
+      host: data.server.host ?? '0.0.0.0',
+      maxBodyBytes: data.server.maxBodyBytes ?? DEFAULT_ACTION_MAX_BODY_BYTES
     },
     collections: config.collections,
     telemetry: data.telemetry

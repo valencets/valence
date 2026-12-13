@@ -854,7 +854,7 @@ async function runDev (): Promise<void> {
   const generatedRouteMap = buildGeneratedRouteMap(generatedRoutes, projectDir, storeHydrator)
 
   // User-defined routes with loaders/actions
-  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator)
+  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator, { maxBodyBytes: loadedConfig.server.maxBodyBytes })
 
   server.listen(port, async () => {
     // Fire plugin onReady hooks
@@ -1115,7 +1115,7 @@ export async function runStart (): Promise<void> {
   const generatedRouteMap = buildGeneratedRouteMap(generatedRoutes, projectDir, storeHydrator)
 
   // User-defined routes with loaders/actions
-  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator)
+  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator, { maxBodyBytes: loadedConfig.server.maxBodyBytes })
 
   server.listen(port, async () => {
     // Fire plugin onReady hooks

@@ -236,6 +236,7 @@ export interface ResolvedValenceConfig {
     readonly server: {
         readonly port: number;
         readonly host: string;
+        readonly maxBodyBytes: number;
     };
     // (undocumented)
     readonly stores?: readonly StoreInput[] | undefined;
@@ -342,6 +343,7 @@ export interface ValenceConfig {
     readonly server: {
         readonly port: number;
         readonly host?: string | undefined;
+        readonly maxBodyBytes?: number | undefined;
     };
     // (undocumented)
     readonly stores?: readonly StoreInput[] | undefined;
