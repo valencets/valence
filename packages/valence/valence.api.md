@@ -29,6 +29,7 @@ export interface ActionContext {
     readonly params: Record<string, string>;
     // (undocumented)
     readonly pool: DbPool;
+    readonly readStoreState: (slug: string) => Promise<StoreState | null>;
     // (undocumented)
     readonly req: IncomingMessage;
 }
@@ -133,6 +134,7 @@ export interface LoaderContext {
     readonly pool: DbPool;
     // (undocumented)
     readonly query: URLSearchParams;
+    readonly readStoreState: (slug: string) => Promise<StoreState | null>;
     // (undocumented)
     readonly req: IncomingMessage;
 }
@@ -163,6 +165,7 @@ export interface OnServerContext {
     readonly cms: CmsInstance;
     // (undocumented)
     readonly pool: DbPool;
+    readonly readStoreState: (slug: string, req: IncomingMessage, res: ServerResponse) => Promise<StoreState | null>;
     // (undocumented)
     readonly registerRoute: (method: string, path: string, handler: RouteHandler) => void;
     // (undocumented)

@@ -5,7 +5,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { DbPool } from '@valencets/db'
 import type { CmsInstance, CollectionConfig } from '@valencets/cms'
 import { validateCollections } from './validate-collections.js'
-import type { StoreInput } from '@valencets/store'
+import type { StoreInput, StoreState } from '@valencets/store'
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>) => void | Promise<void>
 
@@ -16,6 +16,10 @@ export interface LoaderContext {
   readonly req: IncomingMessage
   readonly pool: DbPool
   readonly cms: CmsInstance
+  /** The caller's state in a registered store, identity-checked like the
+   *  store endpoints; null for unknown stores, unauthorized callers, or an
+   *  app without stores. May set a session cookie on the response. */
+  readonly readStoreState: (slug: string) => Promise<StoreState | null>
 }
 
 // Result returned by a loader function
@@ -33,6 +37,8 @@ export interface ActionContext {
   readonly req: IncomingMessage
   readonly pool: DbPool
   readonly cms: CmsInstance
+  /** Same as LoaderContext.readStoreState. */
+  readonly readStoreState: (slug: string) => Promise<StoreState | null>
 }
 
 // Result returned by an action function
@@ -68,6 +74,10 @@ export interface OnServerContext {
   readonly pool: DbPool
   readonly cms: CmsInstance
   readonly registerRoute: (method: string, path: string, handler: RouteHandler) => void
+  /** Reads the caller's store state from inside a registered route handler.
+   *  Stores are wired after onServer returns, so call it per request, not
+   *  during onServer itself (it answers null until then). */
+  readonly readStoreState: (slug: string, req: IncomingMessage, res: ServerResponse) => Promise<StoreState | null>
 }
 
 export interface ValenceConfig {

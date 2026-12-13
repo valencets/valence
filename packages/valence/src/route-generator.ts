@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CollectionConfig, CmsInstance } from '@valencets/cms'
 import type { DbPool } from '@valencets/db'
-import type { RouteConfig, RouteHandler, LoaderContext } from './define-config.js'
+import type { RouteConfig, RouteHandler, LoaderContext, ActionContext } from './define-config.js'
 import { sendHtml, isFragmentRequest } from '@valencets/core/server'
 import { executeLoader, serializeLoaderData, injectLoaderData } from './loader.js'
 import type { StoreHydrator } from './store-wiring.js'
@@ -151,7 +151,7 @@ function makeLoaderHandler (
 
   return async (req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> => {
     const query = extractQueryFromReq(req)
-    const ctx: LoaderContext = { params, query, req, pool, cms }
+    const ctx: LoaderContext = { params, query, req, pool, cms, readStoreState: storeReaderFor(storeHydrator, req, res) }
     const loaderResult = await executeLoader(loader, ctx)
 
     if (loaderResult.isErr()) {
@@ -187,11 +187,20 @@ function makeLoaderHandler (
   }
 }
 
+function storeReaderFor (
+  storeHydrator: StoreHydrator | undefined,
+  req: IncomingMessage,
+  res: ServerResponse
+): LoaderContext['readStoreState'] {
+  return async (slug) => storeHydrator === undefined ? null : await storeHydrator.readState(slug, req, res)
+}
+
 function makeActionHandler (
   route: RouteConfig,
   projectDir: string,
   pool: DbPool,
-  cms: CmsInstance
+  cms: CmsInstance,
+  storeHydrator?: StoreHydrator
 ): RouteHandler {
   const action = route.action!
   const templatePath = resolveTemplatePath(route.path, projectDir)
@@ -199,7 +208,7 @@ function makeActionHandler (
   return async (req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> => {
     const rawBody = await readRequestBody(req)
     const body = new URLSearchParams(rawBody)
-    const ctx = { params, body, req, pool, cms }
+    const ctx: ActionContext = { params, body, req, pool, cms, readStoreState: storeReaderFor(storeHydrator, req, res) }
     const actionResult = await executeAction(action, ctx)
 
     if (actionResult.isErr()) {
@@ -264,7 +273,7 @@ export function buildUserRouteMap (
       if (route.loader !== undefined && actionMethod === 'GET') {
         continue
       }
-      methodMap.set(actionMethod, makeActionHandler(route, projectDir, pool, cms))
+      methodMap.set(actionMethod, makeActionHandler(route, projectDir, pool, cms, storeHydrator))
     }
   }
 

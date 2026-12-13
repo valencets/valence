@@ -157,6 +157,9 @@ export interface StoreHydrator {
   readonly readState: (slug: string, req: IncomingMessage, res: ServerResponse) => Promise<StoreState | null>
 }
 
+export { createLateStoreReader } from './late-store-reader.js'
+export type { LateStoreReader } from './late-store-reader.js'
+
 export function registerStoreRoutesOnServer (
   storeInputs: readonly StoreInput[],
   registerRoute: (method: string, path: string, handler: RouteHandler) => void,

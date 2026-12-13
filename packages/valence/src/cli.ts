@@ -28,6 +28,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { scaffoldFsd } from './scaffold/fsd-scaffold.js'
 import { collectAdminAnswers, createMutableOutput, insertAdminUser } from './user-create.js'
 import { toDevDbConfig, ensureDevDatabase, ensureDatabase, EnsureDatabaseStatus } from './dev-database.js'
+import { createLateStoreReader } from './late-store-reader.js'
 
 const COMMANDS = {
   init: 'Create a new Valence project',
@@ -831,8 +832,9 @@ async function runDev (): Promise<void> {
 
   // Allow the consuming app to attach WebSocket upgrade handlers or custom routes
   // before the server begins accepting connections.
+  const lateStoreReader = createLateStoreReader()
   if (loadedConfig.onServer) {
-    await loadedConfig.onServer({ server, pool, cms, registerRoute })
+    await loadedConfig.onServer({ server, pool, cms, registerRoute, readStoreState: lateStoreReader.read })
   }
 
   // Generated modules must exist before the first bundle build — a fresh
@@ -845,6 +847,7 @@ async function runDev (): Promise<void> {
   // Register store routes (no-op if no stores defined)
   const { maybeRegisterStores } = await import('./store-wiring.js')
   const storeHydrator = maybeRegisterStores(loadedConfig.stores, registerRoute, log, pool, devCmsSecret, clientBundleUrl)
+  lateStoreReader.attach(storeHydrator)
 
   // Schema-driven generated route map (custom routes take priority)
   const generatedRoutes = generateCollectionRoutes(userConfig, loadedConfig.routes)
@@ -1091,8 +1094,9 @@ export async function runStart (): Promise<void> {
   }
 
   // Allow the consuming app to attach WebSocket upgrade handlers or custom routes
+  const lateStoreReader = createLateStoreReader()
   if (loadedConfig.onServer) {
-    await loadedConfig.onServer({ server, pool, cms, registerRoute })
+    await loadedConfig.onServer({ server, pool, cms, registerRoute, readStoreState: lateStoreReader.read })
   }
 
   // Generated modules must exist before the production bundle builds
@@ -1104,6 +1108,7 @@ export async function runStart (): Promise<void> {
   // Register store routes (no-op if no stores defined)
   const { maybeRegisterStores: maybeRegisterStoresProd } = await import('./store-wiring.js')
   const storeHydrator = maybeRegisterStoresProd(loadedConfig.stores, registerRoute, undefined, pool, cmsSecret, clientBundleUrl)
+  lateStoreReader.attach(storeHydrator)
 
   // Schema-driven generated route map (custom routes take priority)
   const generatedRoutes = generateCollectionRoutes(userConfig, loadedConfig.routes)
