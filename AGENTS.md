@@ -85,7 +85,10 @@ Wiring happens at the top, in `valence`.
 - Static files: null-byte/backslash/control-char rejection, decode, `..` rejection, then resolved-path
   containment check (`core/src/server/static-files.ts`). Keep the resolve+startsWith barrier visible to CodeQL.
 - Security headers + CSP set on every response (`core/src/server/security-headers.ts`); admin uses nonce CSP.
-- Telemetry ingestion returns 200 even for bad payloads (avoids client retry storms); bad data is audited, not stored.
+- Telemetry ingestion returns 200 for malformed or invalid payloads (avoids client retry storms); bad data is
+  audited, not stored. The one exception: a body over `maxBodyBytes` (default 64 KB) gets 413.
+- Request bodies are capped everywhere (1 MB by default, 10 MB for media uploads). A body over the cap gets
+  413 with `Connection: close`, and every body reader settles even when the client left before the read began.
 
 ## Commands
 

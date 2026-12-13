@@ -13,7 +13,7 @@ Valence telemetry is a complete first-party analytics pipeline. No third-party s
 
 ### Beacon Ingestion
 
-The ingestion handler receives batched events from `navigator.sendBeacon()` on the client. It validates payloads (JSON structure, intent types, site ID), rejects malformed data silently (always returns 200 to avoid client retries), and batch-inserts valid events.
+The ingestion handler receives batched events from `navigator.sendBeacon()` on the client. It validates payloads (JSON structure, intent types, site ID), rejects malformed data silently (returns 200 to avoid client retries), and batch-inserts valid events. A body over `maxBodyBytes` (default 64 KB) is the one exception: it gets 413 with `Connection: close`.
 
 ### Daily Aggregation
 
