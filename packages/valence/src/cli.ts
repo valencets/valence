@@ -79,7 +79,8 @@ const COMMAND_HELP: Record<Command, string> = {
   <DB_NAME>_dev database (or DB_NAME_DEV), creating it if missing.`,
   start: `  Usage: valence start
 
-  Starts the production server against DB_NAME. Set NODE_ENV=production.`,
+  Starts the production server against DB_NAME (NODE_ENV defaults to
+  production). Run "NODE_ENV=production valence migrate" first.`,
   migrate: `  Usage: valence migrate
 
   Applies pending migrations from migrations/. Targets <DB_NAME>_dev
@@ -902,6 +903,9 @@ async function setupClientBundle (
 }
 
 export async function runStart (): Promise<void> {
+  // `valence start` is the production server: without this it quietly
+  // served <DB_NAME>_dev, because loadEnvConfig keys off NODE_ENV.
+  process.env.NODE_ENV ??= 'production'
   await registerTsxLoader()
   const config = loadEnvConfig()
   if (!config) {
