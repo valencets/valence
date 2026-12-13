@@ -702,7 +702,7 @@ Formalizes which tokens a valid theme must define:
 
 - `THEME_TOKENS_REQUIRED` — 15 semantic tokens (surfaces, text, interactive, feedback, border, focus)
 - `THEME_TOKENS_DARK` — 6 tokens that must be overridden in dark mode (strict subset of required)
-- `validateTheme()` — reads computed styles from `:root`, returns missing token names. Empty array = valid theme. Not re-exported from the `@valencets/ui` entry point yet, so apps cannot import it; only the package tests call it.
+- `validateTheme()` — reads computed styles from `:root`, returns missing token names. Empty array = valid theme. Exported from `@valencets/ui` along with both token lists.
 
 Third-party themes are CSS files that override semantic token values. Load after `semantic.css`. Components don't change. The Tailwind preset picks up new values automatically.
 
