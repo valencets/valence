@@ -83,6 +83,8 @@ npm run build      # type-check the project with tsc
 ## Known gaps
 
 - `admin.pathPrefix` and `server.host` in `valence.config.ts` are accepted but ignored: the admin is always at `/admin` and the server listens on all interfaces (issue #396).
+- `graphql: true` is accepted but ignored: `valence dev` and `valence start` mount no `/graphql` route. `@valencets/graphql` can build one, but its resolvers do not apply collection `access` rules, so do not expose it publicly as is.
+- `telemetry.endpoint` is not mounted either, and no telemetry script is added to pages, so nothing collects analytics yet. `telemetry.enabled` and `telemetry.siteId` only feed the admin analytics view and `valence telemetry:aggregate`.
 - The session cookie gets `Secure` only when Node itself received the request over TLS. `valence start` serves plain HTTP, so behind a TLS-terminating proxy the cookie goes out without `Secure`; it is still `HttpOnly` and `SameSite=Lax`.
 - `valence build` only type-checks; there is no separate build output to deploy. Deploy the project folder and run `valence start`.
 - Scheduling `valence telemetry:aggregate` (for example daily with cron) is up to you; the analytics dashboard reads its summaries.
