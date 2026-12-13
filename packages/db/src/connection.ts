@@ -100,18 +100,35 @@ const PG_ERROR_MAP = new Map<string, DbErrorCode>([
   ['42501', DbErrorCode.QUERY_FAILED]
 ])
 
+// Node socket errors (not SQLSTATEs) that mean the server was never reached.
+const NETWORK_ERROR_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EHOSTUNREACH', 'ECONNRESET', 'CONNECT_TIMEOUT'])
+
+/**
+ * Node reports "localhost" refusals as an AggregateError with an empty
+ * message (one inner error per address tried), which used to surface as
+ * "Migration error: " with nothing after it.
+ */
+function readableMessage (e: Error, code: string | undefined): string {
+  if (e.message !== '') return e.message
+  const inner = e instanceof AggregateError
+    ? e.errors.map((err: unknown) => err instanceof Error ? err.message : '').filter(m => m !== '')
+    : []
+  if (inner.length > 0) return [...new Set(inner)].join('; ')
+  return code ?? 'Unknown database error'
+}
+
 export function mapPostgresError (e: unknown): DbError {
   if (e instanceof Error && 'code' in e && typeof e.code === 'string') {
-    const mappedCode = PG_ERROR_MAP.get(e.code)
+    const mappedCode = PG_ERROR_MAP.get(e.code) ?? (NETWORK_ERROR_CODES.has(e.code) ? DbErrorCode.CONNECTION_FAILED : undefined)
     return {
       code: mappedCode ?? DbErrorCode.QUERY_FAILED,
-      message: e.message
+      message: readableMessage(e, e.code)
     }
   }
 
   return {
     code: DbErrorCode.QUERY_FAILED,
-    message: e instanceof Error ? e.message : 'Unknown database error'
+    message: e instanceof Error ? readableMessage(e, undefined) : 'Unknown database error'
   }
 }
 
