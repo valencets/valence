@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { promisify, stripVTControlCharacters } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
@@ -12,12 +12,15 @@ describe('contract workspace runner', () => {
       'run',
       '--config',
       'vitest.contracts.config.ts',
-      'tests/contracts/contracts.test.ts'
+      'tests/contracts/contracts.test.ts',
+      // The default reporter only lists files on a TTY; verbose lists them everywhere.
+      '--reporter=verbose'
     ], {
       cwd: process.cwd(),
       env: process.env
     })
 
-    expect(result.stdout).toContain('tests/contracts/contracts.test.ts')
+    // Vitest colours its output when the parent run does, which splits the path with ANSI codes
+    expect(stripVTControlCharacters(result.stdout)).toContain('tests/contracts/contracts.test.ts')
   })
 })
