@@ -11,11 +11,11 @@ onlyBuiltDependencies:
 # Scoped selectors (pkg@major) avoid forcing cross-major upgrades on old chains.
 overrides:
   flatted: ">=3.4.2"
-  fast-xml-parser: ">=5.7.0"
+  fast-xml-parser: ">=5.12.1"
   fast-xml-builder: ">=1.1.7"
   linkify-it: ">=5.0.1"
   picomatch: ">=4.0.4"
-  markdown-it: ">=14.2.0"
+  markdown-it: ">=14.3.3"
   "protobufjs@7": ">=7.5.6 <8"
   "@protobufjs/utf8": ">=1.1.1"
   "vite@8": ">=8.0.16 <9"
@@ -40,6 +40,7 @@ overrides:
   "brace-expansion@2": ">=2.0.3 <3"
   "brace-expansion@5": ">=5.0.6 <6"
   "@babel/core@7": ">=7.29.6 <8"
+  "cross-spawn@7": ">=7.1.1 <8"
+  prosemirror-view: ">=1.42.3"
   # Known remainders (dev-only, deliberate): uuid@8/10 and brace-expansion@4 (patched
-  # only cross-major), esbuild@0.27 pinned inside tsx (0.x minor bump not override-safe).
-  # Triage in the security audit.
+  # only cross-major). Triage in the security audit.
