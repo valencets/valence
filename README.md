@@ -82,8 +82,8 @@ export default defineConfig({
     collection: 'posts',
     type: 'detail',
     loader: async ({ params, pool }) => {
-      const post = await pool`SELECT * FROM posts WHERE slug = ${params.slug}`
-      return { data: { post: post[0] } }
+      const post = await pool.sql`SELECT * FROM posts WHERE slug = ${params.slug ?? ''}`
+      return { data: { post: post[0] ?? null } }
     }
   }],
 

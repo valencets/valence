@@ -49,13 +49,14 @@ export default defineConfig({
       labels: { singular: 'Post', plural: 'Posts' },
       versions: { drafts: true },
       hooks: {
-        afterChange: [({ doc }) => console.log('saved', doc.id)]
+        afterChange: [({ id }) => { console.log('saved', id); return undefined }]
       },
       fields: [
         field.text({ name: 'title', required: true }),
         field.slug({ name: 'slug', slugFrom: 'title', unique: true }),
         field.richtext({ name: 'body' }),
         field.tabs({
+          name: 'sections',
           tabs: [
             {
               label: 'Details',
@@ -83,7 +84,8 @@ export default defineConfig({
         field.select({
           name: 'role',
           defaultValue: 'editor',
-          access: { update: ({ user }) => user.role === 'admin' },
+          // Field access gets { req, id, data }; this makes role fixed after creation
+          access: { update: () => false },
           options: [
             { label: 'Admin', value: 'admin' },
             { label: 'Editor', value: 'editor' }
@@ -98,8 +100,8 @@ export default defineConfig({
       collection: 'posts',
       type: 'detail',
       loader: async ({ params, pool }) => {
-        const post = await pool`SELECT * FROM posts WHERE slug = ${params.slug}`
-        return { data: { post: post[0] } }
+        const post = await pool.sql`SELECT * FROM posts WHERE slug = ${params.slug ?? ''}`
+        return { data: { post: post[0] ?? null } }
       }
     },
     {
@@ -239,7 +241,7 @@ Valence includes a complete, privacy-respecting analytics pipeline that runs ent
    </button>
    ```
 
-2. The client library captures user intent events in a **pre-allocated ring buffer** (zero allocation in the hot path) and auto-flushes via `navigator.sendBeacon()` every 30 seconds.
+2. The client library captures user intent events in a **pre-allocated ring buffer** (zero allocation in the hot path) and auto-flushes via `navigator.sendBeacon()` every 10 seconds by default.
 
 3. The server ingests beacon payloads, stores raw events, and aggregates them into **daily summaries** -- sessions, pageviews, conversions, top pages, top referrers, device breakdowns.
 

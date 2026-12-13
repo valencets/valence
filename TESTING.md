@@ -6,7 +6,7 @@
 pnpm db:up              # Start local PostgreSQL
 pnpm build              # Required before first test run
 pnpm test               # All workspace tests
-npx vitest run tests/integration/   # Integration tests (requires PostgreSQL)
+pnpm test:integration   # Integration tests (requires PostgreSQL)
 pnpm test:e2e           # Playwright E2E tests
 pnpm test:visual:ci     # GitHub-parity visual regression in Ubuntu container
 pnpm test:coverage      # Unit tests with coverage report
@@ -156,7 +156,7 @@ GitHub Actions runs these jobs in order:
 
 ## Known Caveats
 
-- `pnpm test:integration` is currently broken with Vitest 4.0.18. Use `npx vitest run tests/integration/` directly.
+- Integration and E2E tests need PostgreSQL on `localhost:55432` (`pnpm db:up`) and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` set to match.
 - Visual baseline refreshes must be run from the Ubuntu parity path, for example:
 
 ```bash
@@ -198,7 +198,7 @@ For repo-standard local database setup:
 pnpm db:up
 ```
 
-This starts `postgres:16-alpine` via [`docker-compose.dev.yml`](/home/forrest/dev/valence/docker-compose.dev.yml) with:
+This starts `postgres:16-alpine` via [`docker-compose.dev.yml`](./docker-compose.dev.yml) with:
 
 - `PGHOST=localhost`
 - `PGPORT=55432`
