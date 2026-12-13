@@ -76,8 +76,17 @@ function enqueue (subscribers: Set<() => void>): void {
   for (const fn of snapshot) {
     fn()
   }
-  // Drain pending until empty
+  // Drain pending until empty. Nested writes land here rather than recursing, so this
+  // pass count is the only place a signal cycle can be detected.
+  let passes = 0
   while (pendingNotify.size > 0) {
+    if (++passes > MAX_NOTIFY_DEPTH) {
+      pendingNotify.clear()
+      if (typeof console !== 'undefined') {
+        console.warn('@valencets/reactive: maximum notify depth exceeded (possible infinite signal loop)')
+      }
+      break
+    }
     const next = [...pendingNotify]
     pendingNotify.clear()
     for (const fn of next) {
