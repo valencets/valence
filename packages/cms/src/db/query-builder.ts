@@ -5,6 +5,7 @@ import { CmsErrorCode } from '../schema/types.js'
 import type { CmsError } from '../schema/types.js'
 import type { WhereOperator, PaginatedResult, SqlValue, WhereClause, WhereCondition } from './query-types.js'
 import { isValidIdentifier, getValidFieldNames, isAllowedField } from './sql-sanitize.js'
+import { flattenFields } from '../schema/field-utils.js'
 import { safeQuery } from './safe-query.js'
 
 const VALID_TS_LANGUAGES = new Set([
@@ -237,7 +238,7 @@ function createBuilder (
     const fieldErr = validateFields(state, allowedFields)
     if (fieldErr) return { error: fieldErr }
     const isVersioned = result.value.versions?.drafts === true
-    const localizedFields = new Set(collection.fields.filter(f => f.localized === true).map(f => f.name))
+    const localizedFields = new Set(flattenFields(collection.fields).filter(f => f.localized === true).map(f => f.name))
     return { allowedFields, localizedFields, resolved: { ...state, isVersioned } }
   }
 
