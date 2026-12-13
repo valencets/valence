@@ -100,14 +100,18 @@ Every error type in the monorepo follows the same structural pattern: a const un
 ### Const Union + Interface Pattern
 
 ```typescript
-export const DbErrorCode = Object.freeze({
+export const DbErrorCode = {
   CONNECTION_FAILED: 'CONNECTION_FAILED',
   QUERY_FAILED: 'QUERY_FAILED',
   MIGRATION_FAILED: 'MIGRATION_FAILED',
   INVALID_CONFIG: 'INVALID_CONFIG',
   CONSTRAINT_VIOLATION: 'CONSTRAINT_VIOLATION',
-  NO_ROWS: 'NO_ROWS'
-} as const)
+  NO_ROWS: 'NO_ROWS',
+  AUTH_FAILED: 'AUTH_FAILED',
+  QUERY_TIMEOUT: 'QUERY_TIMEOUT',
+  POOL_EXHAUSTED: 'POOL_EXHAUSTED',
+  SERIALIZATION_FAILURE: 'SERIALIZATION_FAILURE'
+} as const
 
 export type DbErrorCode = typeof DbErrorCode[keyof typeof DbErrorCode]
 
@@ -117,7 +121,7 @@ export interface DbError {
 }
 ```
 
-No enums. Const unions compile to zero runtime code. Enums compile to objects.
+No enums. The type side of a const union compiles to nothing, and the value side is a plain object you can freeze; most packages wrap it in `Object.freeze` (`DbErrorCode` above is the exception).
 
 This pattern repeats across packages:
 
@@ -151,7 +155,7 @@ const safeJsonParse = fromThrowable(
 )
 ```
 
-Everything downstream of such a boundary is pure monadic flow. The server-side twin is `safeDispatch` in `core/src/server/server-router.ts`, which catches anything a route handler throws and answers 500 instead of crashing the process.
+Everything downstream of such a boundary is pure monadic flow. The server-side twin is `runHandler` inside `createServerRouter` (`core/src/server/server-router.ts`), which wraps each handler in `ResultAsync.fromPromise` and answers 500 instead of crashing the process when one throws.
 
 ---
 
@@ -264,15 +268,7 @@ Location: `packages/core/src/telemetry/flush.ts`
 
 ### Schema Versioning
 
-Every intent includes `schema_version` set to `CURRENT_SCHEMA_VERSION` (currently `1`). The ingestion pipeline routes events through a version-discriminated handler dictionary:
-
-```typescript
-const handlers: Readonly<{ [version: number]: IntentHandler }> = Object.freeze({
-  1: handleV1Intent,
-})
-```
-
-Old events in the immutable ledger remain valid forever. No migration. No rewrite.
+Every intent includes `schema_version` set to `CURRENT_SCHEMA_VERSION` (currently `1`). Ingestion checks that it is a positive integer and stores it with the event; there is no per-version handler yet, so a future format change has a field to branch on but no dispatch code.
 
 ---
 
@@ -282,21 +278,19 @@ Location: `packages/telemetry/src/` (`handler.ts`, `beacon-validation.ts`, `inge
 
 ### Monadic Pipeline
 
-1. `createIngestionHandler` receives the raw `navigator.sendBeacon` request body as a string
-2. Safe JSON parse -- `Result<unknown, _>` (a `fromThrowable` boundary; `JSON.parse` throws by design)
-3. `validateBeaconPayload` -- structure, intent types, site id, `MAX_BEACON_EVENTS` cap
-4. Chain via @valencets/resultkit `.map()` / `.andThen()`
-5. Final `.match()`:
-   - `Ok`: `ingestBeacon` batch-inserts sessions and events into PostgreSQL
-   - `Err`: drop the payload, return HTTP 200 OK anyway
+1. `createIngestionHandler({ pool })` returns a `(req, res)` handler. A request with `DNT: 1` is answered 200 and not stored
+2. The handler reads the raw `navigator.sendBeacon` body as a string
+3. `validateBeaconPayload` parses it (a `fromThrowable` boundary; `JSON.parse` throws by design) and checks structure, intent types, site id and the `MAX_BEACON_EVENTS` cap, returning a `Result`
+4. `Ok`: `ingestBeacon` batch-inserts sessions and events into PostgreSQL
+5. `Err`, an empty batch, or a database error: drop the payload and return HTTP 200 OK anyway
 
 ### Silent Accept on Bad Data
 
-Why return 200 on bad data? HTTP 4xx/5xx responses trigger automated retry mechanisms in browsers and service workers. Thousands of concurrent clients retrying simultaneously equals a self-inflicted DDoS. Return 200 OK. Client clears its buffer. Bad data goes to an internal audit log for developer review. The server stays up.
+Why return 200 on bad data? HTTP 4xx/5xx responses trigger automated retry mechanisms in browsers and service workers. Thousands of concurrent clients retrying simultaneously equals a self-inflicted DDoS. Return 200 OK. Client clears its buffer. The bad payload is dropped (it is not logged or audited today). The server stays up.
 
-### HMAC Verification
+### Remote daily summaries
 
-For signed payloads (daily summary pushes from remote appliances): extract `X-Valence-Signature` header, verify HMAC-SHA256 with `crypto.timingSafeEqual`. Timing-safe comparison prevents timing attacks. Invalid signatures still return 200 OK -- never reveal authentication failures to the caller.
+`insertDailySummaryFromRemote` stores a summary pushed by another site. No HTTP endpoint or signature check for such pushes exists yet; an app that accepts them must authenticate the sender itself.
 
 ---
 
@@ -343,7 +337,7 @@ Version increments when the fragment format changes. Router and server negotiate
 
 The router dispatches custom events during navigation:
 
-- `valence:before-navigate` -- cancelable, fired before any fetch. Returning false cancels navigation.
+- `valence:before-navigate` -- cancelable, fired before any fetch. Calling `event.preventDefault()` cancels navigation.
 - `valence:before-swap` -- fired after HTML is parsed, before DOM mutation. Tear down page-scoped state.
 - `valence:after-swap` -- fired after DOM mutation completes. Rebuild page-scoped state for the new route.
 - `valence:navigated` -- fired after push-state, carries `NavigationPerformance` detail (source, duration, from/to URLs).
@@ -360,7 +354,7 @@ Listen for `window.onpopstate` (back/forward buttons). Same three-tier resolutio
 
 Location: `packages/core/src/router/page-cache.ts`
 
-LRU cache backed by `sessionStorage` (when available, falls back to in-memory). Configurable capacity (`pageCacheCapacity`, default 16) and TTL (`pageCacheTtlMs`, default 5 minutes). Paths matching `noCachePaths` (default `['/admin']`) are never cached. Implements stale-while-revalidate: serves the cached version immediately, then fetches fresh content in the background and re-swaps if the response differs.
+LRU cache, in memory and mirrored to `sessionStorage` when available and `persistPageCache` is true (the default). Configurable capacity (`pageCacheCapacity`, default 16) and TTL (`pageCacheTtlMs`, default 5 minutes). Paths matching `noCachePaths` (default `['/admin']`) are never cached. Implements stale-while-revalidate: serves the cached version immediately, then fetches fresh content in the background and re-swaps if the response differs.
 
 ---
 
@@ -368,7 +362,7 @@ LRU cache backed by `sessionStorage` (when available, falls back to in-memory). 
 
 Location: `packages/core/src/router/view-transitions.ts`
 
-Wraps the browser's View Transitions API around the router's fragment swap. When `document.startViewTransition` is available, DOM mutations happen inside the transition callback. When it's not, the swap runs directly -- no polyfill, no fallback animation, just the swap.
+Wraps the browser's View Transitions API around the router's fragment swap. Off by default: pass `enableViewTransitions: true` in the router config. When it is on and `document.startViewTransition` is available, DOM mutations happen inside the transition callback. When it's not, the swap runs directly -- no polyfill, no fallback animation, just the swap.
 
 **How it works:**
 
@@ -397,7 +391,7 @@ Deferred server-rendered fragments. The page shell ships immediately with placeh
 
 1. `initServerIslands(config?)` scans the document for `[server:defer][src]` elements
 2. Each island fetches its `src` URL with an `X-Valence-Fragment: 1` header
-3. On success, the placeholder's `innerHTML` is replaced with the response HTML
+3. The response must be `text/html` and carry `X-Valence-Fragment: 1` (send it with `sendIslandHtml`); otherwise the island fails. On success, scripts are stripped from the parsed response and the placeholder's children are replaced with it (`replaceChildren`)
 4. On failure, a `valence:island-error` custom event bubbles up with status/error details
 5. On success, a `valence:island-loaded` custom event bubbles up
 6. The `valence:after-swap` event triggers a re-scan, so islands inside router-swapped content are picked up automatically
@@ -438,8 +432,8 @@ The `connectedCallback` gate checks for a hydration directive on first call. If 
 **Markup:**
 
 ```html
-<val-accordion hydrate:idle>...</val-accordion>
-<val-carousel hydrate:visible>...</val-carousel>
+<val-tabs hydrate:idle>...</val-tabs>
+<val-table hydrate:visible>...</val-table>
 <val-sidebar hydrate:media="(min-width: 1024px)">...</val-sidebar>
 ```
 
@@ -455,11 +449,11 @@ Location: `packages/core/src/server/`
 
 Location: `packages/core/src/server/server-router.ts`
 
-Minimal route dispatcher built on `node:http`. `createServerRouter<TCtx>()` returns a `ServerRouter` with `register(path, entry)` and `handle(req, res, ctx)`. Routes are registered as `RouteEntry` objects with optional `GET` and `POST` handlers.
+Minimal route dispatcher built on `node:http`. `createServerRouter()` returns a `ServerRouter` with `register(path, entry, options?)`, `use(middleware)`, `onError(handler)` and `handle(req, res)`. Routes are registered as `RouteEntry` objects with optional `GET`, `POST`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS` handlers; `options.middleware` adds per-route middleware after the global `use()` chain.
 
-The dispatcher parses the URL, looks up the route in a `Map`, and dispatches to the method-specific handler. Unmatched routes fall through to a registered `/404` handler or return a default 404 response. Method mismatches return 405.
+`handle` sets the security headers (with a fresh CSP nonce), parses the URL, matches the path against the registered patterns (`:param` segments land in `ctx.params`), builds a `RequestContext` and sets `X-Request-Id`. Unmatched routes fall through to a registered `/404` handler or return a default 404 response. `HEAD` falls back to `GET`, `OPTIONS` without a handler answers 204 with `Allow`, and other method mismatches return 405.
 
-All handler execution is wrapped in `ResultAsync.fromPromise` via `safeDispatch`. If a handler throws (despite the project-wide no-exceptions rule), the error is caught and logged, and a generic 500 response is sent if headers have not already been written. This is the server-side safety net, analogous to the `fromThrowable` boundaries on the parsing side.
+All handler execution is wrapped in `ResultAsync.fromPromise` inside `runHandler`. If a handler throws (despite the project-wide no-exceptions rule), the error goes to the `onError` handler when one is set; otherwise it is logged and a generic 500 response is sent if headers have not already been written. This is the server-side safety net, analogous to the `fromThrowable` boundaries on the parsing side.
 
 ### Security & Middleware Modules
 
@@ -481,26 +475,40 @@ Pure utility functions with no state:
 - `sendJson(res, data, statusCode?)` -- serializes to JSON, sets headers, writes response
 - `sendError(res, error)` -- renders a minimal HTML error page from a `ServerError`
 - `isFragmentRequest(req)` -- checks for `X-Valence-Fragment: 1` header
-- `readBody(req, maxBytes?)` -- collects request body chunks into a string (Promise-based, rejects if body exceeds `MAX_BODY_BYTES` default 1 MiB)
+- `readBody(req, maxBytes?)` -- collects request body chunks into a string; returns `ResultAsync<string, Error>`, an `Err` when the body exceeds `maxBytes` (default `MAX_BODY_BYTES`, 1 MiB)
 - `sendIslandHtml(res, html, options?)` -- sends island fragment HTML with `X-Valence-Fragment: 1` header and optional `Cache-Control` max-age for CDN caching
 
 ### Server Types
 
 ```typescript
-type RouteHandler<TCtx> = (req: IncomingMessage, res: ServerResponse, ctx: TCtx) => Promise<void>
+type RouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: RequestContext) => Promise<void>
 
-interface RouteEntry<TCtx> {
-  readonly GET?: RouteHandler<TCtx>
-  readonly POST?: RouteHandler<TCtx>
+interface RouteEntry {
+  readonly GET?: RouteHandler
+  readonly POST?: RouteHandler
+  readonly PATCH?: RouteHandler
+  readonly DELETE?: RouteHandler
+  readonly HEAD?: RouteHandler
+  readonly OPTIONS?: RouteHandler
 }
 
-interface ServerRouter<TCtx> {
-  readonly register: (path: string, entry: RouteEntry<TCtx>) => void
-  readonly handle: (req: IncomingMessage, res: ServerResponse, ctx: TCtx) => Promise<void>
+interface ServerRouter {
+  readonly register: (path: string, entry: RouteEntry, options?: RouteOptions) => void
+  readonly use: (middleware: Middleware) => void
+  readonly onError: (handler: ErrorHandler) => void
+  readonly handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>
+}
+
+interface RequestContext {
+  readonly requestId: string
+  readonly startTime: readonly [number, number]
+  readonly url: URL
+  readonly params: Readonly<Record<string, string>>
+  user?: AuthUser
 }
 ```
 
-The `TCtx` generic allows application-level context (database pool, config, auth state) to be threaded through every handler without global state.
+The router builds a `RequestContext` per request; middleware can fill `ctx.user`. Application-level dependencies (database pool, config) are captured in closures when handlers are created, not threaded through the router.
 
 ---
 
@@ -530,6 +538,9 @@ interface DbConfig {
   readonly max: number
   readonly idle_timeout: number
   readonly connect_timeout: number
+  readonly query_timeout?: number | undefined
+  readonly sslmode?: 'disable' | 'require' | 'verify-ca' | 'verify-full' | undefined
+  readonly sslrootcert?: string | undefined
 }
 ```
 
@@ -539,9 +550,11 @@ Location: `packages/db/src/connection.ts`
 
 `mapPostgresError(e)` converts unknown thrown values from the `postgres` driver into typed `DbError` objects. PostgreSQL error codes are mapped through a static `PG_ERROR_MAP`:
 
-- `23503`, `23505`, `23514` (foreign key, unique, check constraint) map to `CONSTRAINT_VIOLATION`
-- `42501` (insufficient privilege) maps to `QUERY_FAILED`
-- All other errors map to `QUERY_FAILED` with the original message preserved
+- `23502`, `23503`, `23505`, `23514` (not null, foreign key, unique, check constraint) map to `CONSTRAINT_VIOLATION`
+- `28000`, `28P01` (authentication) map to `AUTH_FAILED`
+- `08000`, `08001`, `08003`, `08006` (connection) and Node socket errors (`ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, `EHOSTUNREACH`, `ECONNRESET`, `CONNECT_TIMEOUT`) map to `CONNECTION_FAILED`
+- `57014` (statement timeout) maps to `QUERY_TIMEOUT`, `53300` (too many connections) to `POOL_EXHAUSTED`, `40001` to `SERIALIZATION_FAILURE`
+- `42501` (insufficient privilege) and all other errors map to `QUERY_FAILED` with the original message preserved
 
 This function is re-exported and used by `@valencets/telemetry` for its own query functions.
 
@@ -565,7 +578,7 @@ interface MigrationFile {
 }
 ```
 
-Each migration runs in its own transaction. If a migration fails, the transaction rolls back and the error propagates as a `DbError` with code `MIGRATION_FAILED`.
+Each migration runs in its own transaction. If a migration's SQL fails, the transaction rolls back and the driver error propagates through `mapPostgresError` (so usually `QUERY_FAILED` or `CONSTRAINT_VIOLATION`). `MIGRATION_FAILED` is for loading problems: a bad filename, a duplicate version, an unreadable directory.
 
 ### Driver
 
@@ -577,7 +590,7 @@ Each migration runs in its own transaction. If a migration fails, the transactio
 
 Location: `packages/telemetry/`
 
-This package sits above `@valencets/db` and provides the query and aggregation logic for telemetry summary tables. It imports `DbPool` and `mapPostgresError` from `@valencets/db` but never imports from `@valencets/core`.
+This package sits above `@valencets/db` and provides the query and aggregation logic for telemetry summary tables. It imports `DbPool` and `mapPostgresError` from `@valencets/db`. Its only `@valencets/core` import is in `init.ts` (`initTelemetry`), which wires the client engine from `@valencets/core/client`.
 
 ### Summary Types
 
@@ -689,15 +702,9 @@ Formalizes which tokens a valid theme must define:
 
 - `THEME_TOKENS_REQUIRED` — 15 semantic tokens (surfaces, text, interactive, feedback, border, focus)
 - `THEME_TOKENS_DARK` — 6 tokens that must be overridden in dark mode (strict subset of required)
-- `validateTheme()` — reads computed styles from `:root`, returns missing token names. Empty array = valid theme.
+- `validateTheme()` — reads computed styles from `:root`, returns missing token names. Empty array = valid theme. Not re-exported from the `@valencets/ui` entry point yet, so apps cannot import it; only the package tests call it.
 
 Third-party themes are CSS files that override semantic token values. Load after `semantic.css`. Components don't change. The Tailwind preset picks up new values automatically.
-
-```typescript
-import { validateTheme } from '@valencets/ui'
-const missing = validateTheme()
-if (missing.length > 0) console.warn('Theme missing tokens:', missing)
-```
 
 ### Tailwind Preset
 
