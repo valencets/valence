@@ -3,7 +3,7 @@ import { join, dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
-import { execSync, execFileSync } from 'node:child_process'
+import { execSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ResultAsync, fromThrowable } from '@valencets/resultkit'
@@ -14,7 +14,7 @@ import type { RestRouteEntry } from '@valencets/cms'
 import { readLearnProgress, writeLearnProgress, createInitialProgress } from './learn/index.js'
 import { log } from './cli-utils.js'
 import { generateConfigTemplate, generateSecret } from './config-template.js'
-import { parseInitFlags, askWithDefault, confirmWithDefault, createDbInvocations, migrationTargets, initSummary, createPromptQueue, scaffoldDependencies } from './init-steps.js'
+import { parseInitFlags, askWithDefault, confirmWithDefault, migrationTargets, initSummary, createPromptQueue, scaffoldDependencies } from './init-steps.js'
 import { landingPage } from './landing-page.js'
 import { loadEnvConfig, loadUserConfig, registerTsxLoader } from './config-loader.js'
 import type { RouteHandler } from './define-config.js'
@@ -26,7 +26,7 @@ import { regenerateFromConfig, ensureGeneratedModules } from './codegen/regenera
 import { startConfigWatcher } from './learn/watcher.js'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { scaffoldFsd } from './scaffold/fsd-scaffold.js'
-import { toDevDbConfig, ensureDevDatabase } from './dev-database.js'
+import { toDevDbConfig, ensureDevDatabase, ensureDatabase, EnsureDatabaseStatus } from './dev-database.js'
 
 const COMMANDS = {
   init: 'Create a new Valence project',
@@ -146,18 +146,6 @@ const safeExecSync = fromThrowable(
 
 function exec (cmd: string, cwd: string, env?: Readonly<{ [key: string]: string }>): boolean {
   return safeExecSync(cmd, cwd, env).isOk()
-}
-
-// No shell: user-supplied answers reach the binary as argv entries.
-const safeExecFileSync = fromThrowable(
-  (file: string, args: readonly string[], cwd: string, env: Readonly<{ [key: string]: string }>) => {
-    execFileSync(file, [...args], { cwd, stdio: 'pipe', env: { ...process.env, ...env } })
-  },
-  () => null
-)
-
-function execFile (file: string, args: readonly string[], cwd: string, env: Readonly<{ [key: string]: string }>): boolean {
-  return safeExecFileSync(file, args, cwd, env).isOk()
 }
 
 // -- init --
@@ -497,12 +485,14 @@ CREATE TABLE IF NOT EXISTS "store_states" (
   if (createDb) {
     // Both databases up front: valence dev works on the _dev sibling,
     // valence start on the base — neither first run should trip.
-    for (const invocation of createDbInvocations(dbAnswers)) {
-      log(`Creating database: ${invocation.args[invocation.args.length - 1] ?? ''}...`)
-      if (execFile(invocation.file, invocation.args, dir, invocation.env)) {
-        log('Database created.')
+    for (const target of migrationTargets(dbAnswers)) {
+      log(`Creating database "${target.database}"...`)
+      const outcome = await ensureDatabase(target, { createPool, closePool })
+      if (outcome.status === EnsureDatabaseStatus.FAILED) {
+        log(`Warning: could not create "${target.database}": ${outcome.message}`)
+        failures.push(`could not create database ${target.database} (${outcome.message}) — check DB_* in .env and that Postgres is running`)
       } else {
-        log('Warning: could not create it — it may already exist, or the connection details are wrong.')
+        log(outcome.status === EnsureDatabaseStatus.CREATED ? 'Database created.' : 'Database already exists.')
       }
     }
   }

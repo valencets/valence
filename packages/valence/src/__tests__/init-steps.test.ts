@@ -4,7 +4,6 @@ import {
   parseInitFlags,
   askWithDefault,
   confirmWithDefault,
-  createDbInvocations,
   migrationTargets,
   initSummary
 } from '../init-steps.js'
@@ -75,36 +74,6 @@ describe('EOF-safe prompts', () => {
     const rl = fakeRl(['', 'n'])
     expect(await confirmWithDefault(rl, 'Install dependencies?', true)).toBe(true)
     expect(await confirmWithDefault(rl, 'Initialize git?', true)).toBe(false)
-  })
-})
-
-describe('createDbInvocations', () => {
-  it('creates the project database and its _dev sibling with full connection flags', () => {
-    const invocations = createDbInvocations({
-      dbName: 'shop', dbHost: 'db.internal', dbPort: '5433', dbUser: 'app', dbPassword: 'sekret'
-    })
-
-    expect(invocations).toHaveLength(2)
-    expect(invocations[0]!.file).toBe('createdb')
-    expect(invocations[0]!.args).toEqual(['-h', 'db.internal', '-p', '5433', '-U', 'app', 'shop'])
-    expect(invocations[1]!.args).toEqual(['-h', 'db.internal', '-p', '5433', '-U', 'app', 'shop_dev'])
-    for (const invocation of invocations) {
-      expect(invocation.env.PGPASSWORD).toBe('sekret')
-    }
-  })
-
-  it('passes hostile answers as argv entries, never through a shell', () => {
-    const invocations = createDbInvocations({
-      dbName: 'x; rm -rf /', dbHost: '$(whoami)', dbPort: '5432', dbUser: 'a b', dbPassword: 'p'
-    })
-
-    // Argv arrays reach execFile verbatim — nothing is ever interpolated
-    // into a shell string, so metacharacters are inert data.
-    expect(invocations[0]!.args).toContain('x; rm -rf /')
-    expect(invocations[0]!.args).toContain('$(whoami)')
-    const flattened = [invocations[0]!.file, ...invocations[0]!.args].join(' ')
-    expect(invocations[0]!).not.toHaveProperty('command')
-    expect(flattened).toContain('$(whoami)')
   })
 })
 
