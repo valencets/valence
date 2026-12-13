@@ -279,7 +279,7 @@ Location: `packages/telemetry/src/` (`handler.ts`, `beacon-validation.ts`, `inge
 ### Monadic Pipeline
 
 1. `createIngestionHandler({ pool })` returns a `(req, res)` handler. A request with `DNT: 1` is answered 200 and not stored
-2. The handler reads the raw `navigator.sendBeacon` body as a string
+2. The handler reads the raw `navigator.sendBeacon` body as a string, up to `maxBodyBytes` (default `DEFAULT_BEACON_MAX_BYTES`, 64 KB). A larger body, or a `Content-Length` above the cap, gets HTTP 413: the one non-200 answer, since an oversized body is not a glitch worth retrying and reading it would hold unbounded memory
 3. `validateBeaconPayload` parses it (a `fromThrowable` boundary; `JSON.parse` throws by design) and checks structure, intent types, site id and the `MAX_BEACON_EVENTS` cap, returning a `Result`
 4. `Ok`: `ingestBeacon` batch-inserts sessions and events into PostgreSQL
 5. `Err`, an empty batch, or a database error: drop the payload and return HTTP 200 OK anyway
