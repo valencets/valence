@@ -173,8 +173,10 @@ const published = await api.find({
   limit: 10
 })
 
-// Find by ID
+// Find by ID. On a collection with `versions: { drafts: true }` this returns
+// published documents only; pass includeDrafts to read a draft.
 const post = await api.findByID({ collection: 'posts', id: 'uuid-here' })
+const draft = await api.findByID({ collection: 'posts', id: 'uuid-here', includeDrafts: true })
 
 // Create
 const newPost = await api.create({
@@ -214,6 +216,13 @@ Auto-generated JSON endpoints per collection. Requires `Content-Type: applicatio
 | `GET` | `/api/:collection/:id` | Get document by ID |
 | `PATCH` | `/api/:collection/:id` | Update document (Zod validated) |
 | `DELETE` | `/api/:collection/:id` | Soft delete document |
+
+### Drafts
+
+On a collection with `versions: { drafts: true }`, both `GET` endpoints return published
+documents only. Add `?draft=true` to include drafts; it takes effect only for a request with a
+valid CMS session, so a collection whose `read` access is open to the public never shows its
+drafts to anonymous callers. `POST ?draft=true` saves a draft, `PATCH ?publish=true` publishes.
 
 ### Auth Endpoints (when `auth: true` collection exists)
 
