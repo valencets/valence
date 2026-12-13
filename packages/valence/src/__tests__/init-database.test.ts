@@ -52,3 +52,17 @@ describe('init database creation', () => {
     expect(creates.every(s => s.database === 'postgres')).toBe(true)
   })
 })
+
+describe('init seed data', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    statements.length = 0
+  })
+
+  it('puts the welcome post in the _dev database too, which is the one valence dev shows', async () => {
+    await run(['init', 'seed-app', '-y', '--no-install', '--no-git'])
+    const seeded = statements.filter(s => s.sql.startsWith('INSERT INTO "posts"')).map(s => s.database)
+    expect(seeded).toContain('seed_app_dev')
+    expect(seeded).toContain('seed_app')
+  })
+})
