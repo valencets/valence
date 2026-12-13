@@ -193,3 +193,15 @@ describe('sendIslandHtml', () => {
     expect(res._headers['Cache-Control']).toBeUndefined()
   })
 })
+
+// Middleware can await before reading, so the client may be gone by then.
+describe('readBody after the client has already gone', () => {
+  it('settles with an error on a request that is already destroyed', async () => {
+    const req = Object.assign(new EventEmitter(), { destroyed: true }) as EventEmitter & IncomingMessage
+    const outcome = await Promise.race([
+      readBody(req).then((r) => r.isErr() ? 'err' : 'ok'),
+      new Promise<string>((resolve) => { setTimeout(() => { resolve('hung') }, 500) })
+    ])
+    expect(outcome).toBe('err')
+  })
+})
