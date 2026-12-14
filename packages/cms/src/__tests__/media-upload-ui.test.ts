@@ -26,8 +26,8 @@ describe('media field renderer', () => {
     expect(html).toContain('media-preview')
   })
 
-  it('includes data-upload-endpoint attribute', () => {
-    const html = renderFieldInput(field.media({ name: 'image', relationTo: 'media' }), '')
-    expect(html).toContain('data-upload-endpoint="/media/upload"')
+  it('names the upload collection in data-upload-endpoint', () => {
+    const html = renderFieldInput(field.media({ name: 'image', relationTo: 'assets' }), '')
+    expect(html).toContain('data-upload-endpoint="/media/upload?collection=assets"')
   })
 })
