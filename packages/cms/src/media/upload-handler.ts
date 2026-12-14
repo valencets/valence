@@ -1,4 +1,5 @@
-import { ResultAsync, okAsync } from '@valencets/resultkit'
+import { ResultAsync, okAsync, ok, err } from '@valencets/resultkit'
+import type { Result } from '@valencets/resultkit'
 import { CmsErrorCode } from '../schema/types.js'
 import type { CmsError } from '../schema/types.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -169,7 +170,7 @@ function writeVariants (
   return chain
 }
 
-function sendJson (res: ServerResponse, status: number, data: UploadResult): void {
+function sendJson (res: ServerResponse, status: number, data: object): void {
   const body = JSON.stringify(data)
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -243,85 +244,99 @@ function buildUploadResult (
   }
 }
 
+export interface UploadFailure {
+  readonly status: number
+  readonly error: CmsError
+}
+
+export interface ReceiveUploadOptions {
+  readonly uploadDir: string
+  readonly storage?: StorageAdapter | undefined
+  readonly uploadConfig?: UploadConfig | undefined
+}
+
+function fail (status: number, code: CmsErrorCode, message: string): Result<never, UploadFailure> {
+  return err({ status, error: { code, message } })
+}
+
+function readFilename (req: IncomingMessage): string {
+  const filenameHeader = req.headers['x-filename']
+  const rawName = Array.isArray(filenameHeader) ? filenameHeader[0] ?? 'upload' : filenameHeader ?? 'upload'
+  return basename(rawName)
+}
+
+function readFocalPoint (req: IncomingMessage, mimeType: string, uploadConfig: UploadConfig | undefined): { x: number; y: number } | undefined {
+  if (!isImageFile(mimeType) || !uploadConfig?.focalPoint) return undefined
+  return parseFocalPoint(req)
+}
+
+async function processVariants (
+  ctx: ImageProcessingContext,
+  data: Buffer,
+  storedName: string,
+  originalName: string,
+  focalPoint: { x: number; y: number } | undefined
+): Promise<Result<Record<string, SizeMetadata>, UploadFailure>> {
+  const processResult = await processImageSizes(data, ctx.imageSizes, ctx.formats, focalPoint)
+  if (processResult.isErr()) return fail(500, processResult.error.code, processResult.error.message)
+  const processed = processResult.value
+  const variantResult = await writeVariants(ctx.storage, storedName, processed)
+  if (variantResult.isErr()) return fail(500, variantResult.error.code, variantResult.error.message)
+  return ok(buildSizeMetadata(processed, originalName.split('.').pop() ?? ''))
+}
+
+/**
+ * Reads, checks and stores one uploaded file: raw body, name in `X-Filename`. Applies the
+ * collection's upload config (mime allowlist, maxFileSize, focal point, image sizes).
+ */
+export async function receiveUpload (req: IncomingMessage, options: ReceiveUploadOptions): Promise<Result<UploadResult, UploadFailure>> {
+  const { storage, uploadConfig } = options
+  const originalName = readFilename(req)
+  if (!SAFE_FILENAME_RE.test(originalName)) return fail(400, CmsErrorCode.INVALID_INPUT, 'Invalid filename')
+
+  const maxBytes = Math.min(uploadConfig?.maxFileSize ?? MAX_UPLOAD_BYTES, MAX_UPLOAD_BYTES)
+  const bodyResult = await readRawBody(req, maxBytes)
+  if (bodyResult.isErr()) return err({ status: bodyErrorStatus(bodyResult.error), error: bodyResult.error })
+
+  const data = bodyResult.value
+  const storedName = generateStoredName(originalName)
+  const mimeType = getMimeType(originalName)
+
+  if (!isMimeAllowed(mimeType, uploadConfig)) return fail(400, CmsErrorCode.INVALID_INPUT, `Rejected mime type: ${mimeType}`)
+  if (!validateMagicBytes(data, mimeType)) return fail(400, CmsErrorCode.INVALID_INPUT, `File content does not match magic bytes for ${mimeType}`)
+
+  const writeError = await writeMainFile(storage, resolve(options.uploadDir), storedName, data)
+  if (writeError) return fail(writeError.code === CmsErrorCode.FORBIDDEN ? 403 : 500, writeError.code, writeError.message)
+
+  const focalPoint = readFocalPoint(req, mimeType, uploadConfig)
+  const imageCtx = getImageProcessingContext(storage, mimeType, uploadConfig)
+  let sizes: Record<string, SizeMetadata> | undefined
+  if (imageCtx) {
+    const variants = await processVariants(imageCtx, data, storedName, originalName, focalPoint)
+    if (variants.isErr()) return err(variants.error)
+    sizes = variants.value
+  }
+
+  return ok(buildUploadResult(originalName, storedName, mimeType, data.length, focalPoint?.x, focalPoint?.y, sizes))
+}
+
+/** Sends an upload failure as JSON, closing the connection on a 413. */
+export function sendUploadFailure (res: ServerResponse, failure: UploadFailure): void {
+  closeIfTooLarge(res, failure.error)
+  sendError(res, failure.status, failure.error.message)
+}
+
 export function createUploadHandler (
   uploadDir: string,
   storage?: StorageAdapter,
   uploadConfig?: UploadConfig
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const resolvedDir = resolve(uploadDir)
-
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const filenameHeader = req.headers['x-filename']
-    const rawName = Array.isArray(filenameHeader) ? filenameHeader[0] ?? 'upload' : filenameHeader ?? 'upload'
-    const originalName = basename(rawName)
-    if (!SAFE_FILENAME_RE.test(originalName)) {
-      sendError(res, 400, 'Invalid filename')
+    const result = await receiveUpload(req, { uploadDir, storage, uploadConfig })
+    if (result.isErr()) {
+      sendUploadFailure(res, result.error)
       return
     }
-
-    const bodyResult = await readRawBody(req, MAX_UPLOAD_BYTES)
-    if (bodyResult.isErr()) {
-      closeIfTooLarge(res, bodyResult.error)
-      sendError(res, bodyErrorStatus(bodyResult.error), bodyResult.error.message)
-      return
-    }
-
-    const data = bodyResult.value
-    const storedName = generateStoredName(originalName)
-    const mimeType = getMimeType(originalName)
-
-    if (!isMimeAllowed(mimeType, uploadConfig)) {
-      sendError(res, 400, `Rejected mime type: ${mimeType}`)
-      return
-    }
-
-    if (!validateMagicBytes(data, mimeType)) {
-      sendError(res, 400, `File content does not match magic bytes for ${mimeType}`)
-      return
-    }
-
-    const writeError = await writeMainFile(storage, resolvedDir, storedName, data)
-    if (writeError) {
-      const status = writeError.code === CmsErrorCode.FORBIDDEN ? 403 : 500
-      sendError(res, status, writeError.message)
-      return
-    }
-
-    let focalX: number | undefined
-    let focalY: number | undefined
-    let sizes: Record<string, SizeMetadata> | undefined
-
-    if (isImageFile(mimeType) && uploadConfig?.focalPoint) {
-      const fp = parseFocalPoint(req)
-      if (fp) {
-        focalX = fp.x
-        focalY = fp.y
-      }
-    }
-
-    const imageCtx = getImageProcessingContext(storage, mimeType, uploadConfig)
-    if (imageCtx) {
-      const focalPoint = (focalX !== undefined && focalY !== undefined)
-        ? { x: focalX, y: focalY }
-        : undefined
-      const processResult = await processImageSizes(data, imageCtx.imageSizes, imageCtx.formats, focalPoint)
-      if (processResult.isErr()) {
-        sendError(res, 500, processResult.error.message)
-        return
-      }
-
-      const processed = processResult.value
-      const originalExt = originalName.split('.').pop() ?? ''
-      sizes = buildSizeMetadata(processed, originalExt)
-
-      const variantResult = await writeVariants(imageCtx.storage, storedName, processed)
-      if (variantResult.isErr()) {
-        sendError(res, 500, variantResult.error.message)
-        return
-      }
-    }
-
-    const result = buildUploadResult(originalName, storedName, mimeType, data.length, focalX, focalY, sizes)
-    sendJson(res, 201, result)
+    sendJson(res, 201, result.value)
   }
 }

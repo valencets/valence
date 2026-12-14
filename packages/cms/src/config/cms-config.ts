@@ -17,9 +17,8 @@ import { injectAuthFields, isAuthEnabled } from '../auth/auth-config.js'
 import { createAuthRoutes } from '../auth/auth-routes.js'
 import { isUploadEnabled, injectMediaFields } from '../media/media-config.js'
 import { createServeHandler } from '../media/serve-handler.js'
-import { createUploadHandler } from '../media/upload-handler.js'
-import { parseCookie } from '../auth/cookie.js'
-import { validateSession } from '../auth/session.js'
+import { createMediaUploadRoute } from '../media/upload-route.js'
+import { createLocalStorage } from '../media/storage-adapter.js'
 import { generateOpenApiSpec } from '../api/openapi.js'
 
 export interface LocaleConfig {
@@ -109,28 +108,17 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
   if (config.uploadDir) {
     const hasUploadCollection = config.collections.some(c => isUploadEnabled(c))
     if (hasUploadCollection) {
-      const uploadHandler = createUploadHandler(config.uploadDir)
       const serveHandler = createServeHandler(config.uploadDir)
-
-      // Upload requires a valid session — only authenticated users may upload files
-      restRoutes.set('/media/upload', {
-        POST: async (req, res) => {
-          const cookieHeader = req.headers.cookie ?? ''
-          const sessionId = parseCookie(cookieHeader, 'cms_session')
-          if (!sessionId) {
-            res.writeHead(401, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ error: 'Unauthorized' }))
-            return
-          }
-          const sessionResult = await validateSession(sessionId, config.db)
-          if (sessionResult.isErr()) {
-            res.writeHead(401, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ error: 'Unauthorized' }))
-            return
-          }
-          await uploadHandler(req, res)
-        }
+      const uploadRoute = createMediaUploadRoute({
+        pool: config.db,
+        collections,
+        api,
+        uploadDir: config.uploadDir,
+        storage: createLocalStorage(config.uploadDir)
       })
+
+      // Upload requires a valid session: only signed-in users may upload files
+      restRoutes.set('/media/upload', { POST: async (req, res) => { await uploadRoute(req, res) } })
 
       // Serve is public — media files are embedded in public-facing pages and must be
       // accessible without authentication (e.g. <img> tags, og:image meta, PDF downloads).

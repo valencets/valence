@@ -174,7 +174,8 @@ function renderMediaUpload (f: FieldConfig, value: string, uploadContext?: Uploa
   const variantThumbs = uploadContext?.sizes
     ? renderVariantThumbnails(uploadContext.sizes)
     : ''
-  const dropZone = `<div class="media-drop-zone" data-upload-endpoint="/media/upload" data-field="${escapeHtml(f.name)}">` +
+  const endpoint = `/media/upload?collection=${encodeURIComponent(f.type === 'media' ? f.relationTo : '')}`
+  const dropZone = `<div class="media-drop-zone" data-upload-endpoint="${escapeHtml(endpoint)}" data-field="${escapeHtml(f.name)}">` +
     `<input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}">` +
     `<input type="file" class="form-input" accept="image/*,video/*,audio/*,application/pdf"${req}>` +
     '<p class="drop-zone-text">Drop file here or click to upload</p>' +
