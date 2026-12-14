@@ -6,7 +6,7 @@ import { CmsErrorCode } from '../schema/types.js'
 import type { CmsError } from '../schema/types.js'
 import { getColumnType, getColumnConstraints } from './column-map.js'
 import { isValidIdentifier } from './sql-sanitize.js'
-import { getUploadConfig } from '../media/media-config.js'
+import { getUploadConfig, injectMediaFields } from '../media/media-config.js'
 import { flattenFields } from '../schema/field-utils.js'
 
 export interface MigrationOutput {
@@ -108,7 +108,9 @@ function buildSearchStatements (collection: CollectionConfig): string[] {
   ]
 }
 
-export function generateCreateTableSql (collection: CollectionConfig, hasLocalization?: boolean): string {
+export function generateCreateTableSql (inputCollection: CollectionConfig, hasLocalization?: boolean): string {
+  // The same fields buildCms registers, so the table has the columns the CMS writes.
+  const collection = injectMediaFields(inputCollection)
   const slugErr = checkIdentifier(collection.slug)
   if (slugErr) return `-- ERROR: ${slugErr.message}`
 

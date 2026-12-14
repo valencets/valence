@@ -15,7 +15,7 @@ import { createRestRoutes } from '../api/rest-api.js'
 import { createAdminRoutes } from '../admin/admin-routes.js'
 import { injectAuthFields, isAuthEnabled } from '../auth/auth-config.js'
 import { createAuthRoutes } from '../auth/auth-routes.js'
-import { isUploadEnabled } from '../media/media-config.js'
+import { isUploadEnabled, injectMediaFields } from '../media/media-config.js'
 import { createServeHandler } from '../media/serve-handler.js'
 import { createUploadHandler } from '../media/upload-handler.js'
 import { parseCookie } from '../auth/cookie.js'
@@ -82,7 +82,7 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
   const globals = createGlobalRegistry()
 
   for (const col of config.collections) {
-    const prepared = injectAuthFields(col)
+    const prepared = injectMediaFields(injectAuthFields(col))
     const result = collections.register(prepared)
     if (result.isErr()) return err(result.error)
   }

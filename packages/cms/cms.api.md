@@ -569,7 +569,7 @@ export function generateAlterTableSql(slug: string, changes: SchemaChanges, hasL
 export function generateCreateTable(collection: CollectionConfig, hasLocalization?: boolean): Result<MigrationOutput, CmsError>;
 
 // @public (undocumented)
-export function generateCreateTableSql(collection: CollectionConfig, hasLocalization?: boolean): string;
+export function generateCreateTableSql(inputCollection: CollectionConfig, hasLocalization?: boolean): string;
 
 export { generateCsrfToken }
 
@@ -700,6 +700,9 @@ export type InferFieldType<F extends FieldConfig> = F extends BlocksFieldConfig 
 
 // @public (undocumented)
 export function injectAuthFields(collection: CollectionConfig): CollectionConfig;
+
+// @public
+export function injectMediaFields(collection: CollectionConfig): CollectionConfig;
 
 // @public (undocumented)
 export function isAuthEnabled(collection: CollectionConfig): boolean;
