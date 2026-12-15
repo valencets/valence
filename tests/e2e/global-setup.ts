@@ -118,6 +118,29 @@ const filesCollection = collection({
 
 const FILE_SEED_COUNT = 27
 
+// A localized collection for the locale selector and tabs (#388). Hidden from the sidebar and
+// dashboard so the visual snapshots stay as they are; its admin pages are reached by URL.
+const pagesCollection = collection({
+  slug: 'pages',
+  timestamps: true,
+  admin: { hidden: true },
+  fields: [
+    field.text({ name: 'title', required: true, localized: true }),
+    field.text({ name: 'slug', required: true })
+  ]
+})
+
+const localization = {
+  defaultLocale: 'en',
+  locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
+}
+
+const PAGE_SEEDS: ReadonlyArray<readonly [Record<string, string>, string]> = [
+  [{ en: 'Harbour guide', es: 'Guía del puerto' }, 'harbour'],
+  [{ en: 'Opening hours' }, 'hours'],
+  [{ en: 'Ferry times', es: 'Horarios del ferry' }, 'ferry']
+]
+
 let app: TestApp | undefined
 
 // Same PG* defaults as the integration suite (the `pnpm db:up` Postgres on localhost:55432).
@@ -175,11 +198,18 @@ async function globalSetup (): Promise<() => Promise<void>> {
     )
   }
 
+  await pool.sql.unsafe(generateCreateTableSql(pagesCollection, true))
+  for (const [title, slug] of PAGE_SEEDS) {
+    // As text: the driver would encode a string parameter for a JSONB column a second time
+    await pool.sql.unsafe('INSERT INTO "pages" ("title", "slug") VALUES ($1::text::jsonb, $2)', [JSON.stringify(title), slug])
+  }
+
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, usersCollection, tasksCollection, filesCollection],
-    secret: 'e2e-test-secret'
+    collections: [postsCollection, usersCollection, tasksCollection, filesCollection, pagesCollection],
+    secret: 'e2e-test-secret',
+    localization
   })
 
   // Listen on fixed port for Playwright
