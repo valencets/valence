@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import type { HookArgs } from '../hooks/hook-types.js'
 import { createLocalApi } from '../api/local-api.js'
 import { createCollectionRegistry, createGlobalRegistry } from '../schema/registry.js'
 import { collection } from '../schema/collection.js'
@@ -125,5 +126,39 @@ describe('local API locale support', () => {
     expect(sql).toContain('"slug" = $')
     // title is localized, should use JSONB merge
     expect(sql).toContain('"title" = COALESCE')
+  })
+
+  it('update with locale runs the same hooks as any other update', async () => {
+    // The admin saves every edit of a localized collection with a locale; skipping hooks there
+    // would silently drop slug generators, publish hooks and field hooks.
+    const calls: string[] = []
+    const pool = makeMockPool([{ id: '1', title: '{"en":"Hello"}', slug: 'hello', _status: 'published' }])
+    const collections = createCollectionRegistry()
+    collections.register(collection({
+      slug: 'posts',
+      versions: { drafts: true },
+      fields: [
+        field.text({
+          name: 'title',
+          localized: true,
+          hooks: { beforeChange: [vi.fn((args: { value: unknown }) => { calls.push('field-beforeChange'); return args.value })] }
+        }),
+        field.text({ name: 'slug' })
+      ],
+      hooks: {
+        beforeValidate: [({ data }: HookArgs) => { calls.push('beforeValidate'); return { ...data, slug: 'from-hook' } }],
+        beforePublish: [({ data }: HookArgs) => { calls.push('beforePublish'); return data }]
+      }
+    }))
+    const api = createLocalApi(pool, collections, createGlobalRegistry(), 'en')
+
+    const result = await api.update({ collection: 'posts', id: '1', data: { title: 'Hola' }, locale: 'es', publish: true })
+
+    expect(result.isOk()).toBe(true)
+    expect(calls).toEqual(['beforeValidate', 'field-beforeChange', 'beforePublish'])
+    const unsafe = (pool.sql as ReturnType<typeof vi.fn> & { unsafe: ReturnType<typeof vi.fn> }).unsafe
+    const update = unsafe.mock.calls.find((c: unknown[]) => String(c[0]).startsWith('UPDATE'))
+    expect(String(update?.[0])).toContain("jsonb_build_object('es'")
+    expect(update?.[1]).toContain('from-hook')
   })
 })
