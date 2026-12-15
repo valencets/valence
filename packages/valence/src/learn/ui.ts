@@ -39,9 +39,9 @@ const STEPS: ReadonlyArray<StepDisplay> = [
     id: 'add-collection',
     number: 4,
     title: 'Add a New Collection',
-    description: 'Collections are defined in <code>valence.config.ts</code>. Valence watches this file and detects changes automatically &mdash; no restart needed.',
-    hint: 'Open <code>valence.config.ts</code> and uncomment the <code>tags</code> collection at the bottom, then save.',
-    command: ''
+    description: 'Collections are defined in <code>valence.config.ts</code>. Valence watches this file and picks up changes without a restart; the new table comes from a migration you generate.',
+    hint: 'Open <code>valence.config.ts</code>, uncomment the <code>tags</code> collection at the bottom and save. Then create its table:',
+    command: 'npx valence migrate:generate add-tags && npx valence migrate'
   },
   {
     id: 'create-user',

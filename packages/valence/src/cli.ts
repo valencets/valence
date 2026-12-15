@@ -344,6 +344,32 @@ CREATE TABLE IF NOT EXISTS "users" (
   "deleted_at" TIMESTAMPTZ
 );
 
+-- Full-text search behind ?search= on /api/posts and /api/users: the same
+-- column, index and trigger valence migrate:generate writes for new collections.
+ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "search_vector" TSVECTOR;
+CREATE INDEX IF NOT EXISTS "posts_search_idx" ON "posts" USING GIN (search_vector);
+CREATE OR REPLACE FUNCTION posts_search_update() RETURNS trigger AS $$
+BEGIN
+  NEW.search_vector := to_tsvector('english', COALESCE(NEW."title", '')) || to_tsvector('english', COALESCE(NEW."slug", '')) || to_tsvector('english', COALESCE(NEW."body", ''));
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS "posts_search_update" ON "posts";
+CREATE TRIGGER "posts_search_update" BEFORE INSERT OR UPDATE ON "posts"
+  FOR EACH ROW EXECUTE FUNCTION posts_search_update();
+
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "search_vector" TSVECTOR;
+CREATE INDEX IF NOT EXISTS "users_search_idx" ON "users" USING GIN (search_vector);
+CREATE OR REPLACE FUNCTION users_search_update() RETURNS trigger AS $$
+BEGIN
+  NEW.search_vector := to_tsvector('english', COALESCE(NEW."name", '')) || to_tsvector('english', COALESCE(NEW."email", ''));
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS "users_search_update" ON "users";
+CREATE TRIGGER "users_search_update" BEFORE INSERT OR UPDATE ON "users"
+  FOR EACH ROW EXECUTE FUNCTION users_search_update();
+
 
 CREATE TABLE IF NOT EXISTS "cms_sessions" (
   "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
