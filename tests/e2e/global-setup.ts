@@ -23,6 +23,17 @@ CREATE TABLE IF NOT EXISTS "posts" (
   "deleted_at" TIMESTAMPTZ
 );
 
+-- Drafts collection for scheduled publish; hidden so the dashboard and nav snapshots stay as they are
+CREATE TABLE IF NOT EXISTS "articles" (
+  "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  "title" TEXT NOT NULL,
+  "_status" TEXT NOT NULL DEFAULT 'draft',
+  "publish_at" TIMESTAMPTZ,
+  "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  "deleted_at" TIMESTAMPTZ
+);
+
 CREATE TABLE IF NOT EXISTS "users" (
   "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   "email" TEXT NOT NULL UNIQUE,
@@ -62,6 +73,16 @@ const postsCollection = collection({
     field.richtext({ name: 'body' }),
     field.boolean({ name: 'published' }),
     field.date({ name: 'publishedAt' })
+  ]
+})
+
+const articlesCollection = collection({
+  slug: 'articles',
+  timestamps: true,
+  versions: { drafts: true },
+  admin: { hidden: true },
+  fields: [
+    field.text({ name: 'title', required: true })
   ]
 })
 
@@ -208,7 +229,7 @@ async function globalSetup (): Promise<() => Promise<void>> {
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, usersCollection, tasksCollection, filesCollection, pagesCollection],
+    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection],
     secret: 'e2e-test-secret',
     localization
   })
