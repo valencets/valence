@@ -89,6 +89,10 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   of emptying the list, `?view=grid` shows the grid on upload collections, select filters and the
   locale selector no longer use inline `onchange` (the nonce-only CSP blocked them), select all
   checks every row, and array fields show their rows and add, edit and remove them.
+- cms: autosave no longer uses up the edit form's CSRF token. On collections with drafts, once
+  an autosave had run, the next autosave and the editor's Save Draft or Publish answered 403
+  "invalid CSRF token". Autosave now checks the token without using it; the form submit still
+  does.
 - cms: uploading from a media field in the admin works (#390): the client sends the raw file
   with `X-Filename`, the field keeps the new document's id, and a required media field that
   already has a value no longer asks for the file again.
