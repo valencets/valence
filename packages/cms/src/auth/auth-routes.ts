@@ -123,7 +123,10 @@ export function createAuthRoutes (
       const cookieHeader = req.headers.cookie ?? ''
       const sessionId = parseCookie(cookieHeader, 'cms_session')
       if (sessionId) {
-        await destroySession(sessionId, pool)
+        // If the row is not soft-deleted the session id still works, so say so
+        // and keep the cookie: the client can retry instead of believing it.
+        const destroyed = await destroySession(sessionId, pool)
+        if (destroyed.isErr()) { sendErrorJson(res, 'Logout failed: the session is still active, try again', 500); return }
       }
       const secure = isEncrypted(req)
       res.writeHead(200, {

@@ -363,7 +363,14 @@ export function createAdminRoutes (
       const cookieHeader = req.headers.cookie ?? ''
       const sessionId = parseCookie(cookieHeader, 'cms_session')
       if (sessionId) {
-        await destroySession(sessionId, pool)
+        // If the row is not soft-deleted the session id still works, so say so
+        // and keep the cookie: the logout button on this page can retry.
+        const destroyed = await destroySession(sessionId, pool)
+        if (destroyed.isErr()) {
+          const toast: FlashMessage = { type: 'error', text: 'Logout failed: your session is still active. Try again.' }
+          sendHtml(res, renderAdminLayout({ title: 'Log out', content: '', collections: allCollections, toast }), 500)
+          return
+        }
       }
       const secure = !!(req.socket as { encrypted?: boolean }).encrypted
       res.setHeader('Set-Cookie', buildExpiredSessionCookie(secure))
