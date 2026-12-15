@@ -73,7 +73,7 @@ beforeEach(async () => {
 
 async function seed (title: Record<string, string>, slug: string): Promise<string> {
   const rows = await pool.sql.unsafe(
-    'INSERT INTO "pages" ("title", "slug", "_status") VALUES ($1::jsonb, $2, \'published\') RETURNING "id"',
+    'INSERT INTO "pages" ("title", "slug", "_status") VALUES ($1::text::jsonb, $2, \'published\') RETURNING "id"',
     [JSON.stringify(title), slug]
   )
   return String((rows[0] as { id: string }).id)

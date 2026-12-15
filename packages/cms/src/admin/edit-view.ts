@@ -184,10 +184,10 @@ function renderGhostLayout (
   relationContext: RelationContext | undefined,
   localeConfig: EditViewLocaleConfig | undefined
 ): string {
-  const titleValue = formData && fields.titleField ? (formData[fields.titleField.name] ?? '') : ''
+  const titleValue = formData && fields.titleField ? resolveFieldValue(formData[fields.titleField.name], fields.titleField.localized, localeConfig) : ''
   const titleHtml = fields.titleField ? renderTitleInput(fields.titleField, titleValue) : ''
 
-  const richtextValue = formData ? (formData[fields.richtextField.name] ?? '') : ''
+  const richtextValue = formData ? resolveFieldValue(formData[fields.richtextField.name], fields.richtextField.localized, localeConfig) : ''
   const richtextHtml = renderFieldInput(fields.richtextField, richtextValue, relationContext, undefined, formData ?? undefined)
 
   const sidebarHtml = fields.sidebarFields.map(f => {
@@ -214,14 +214,27 @@ interface EditViewParts {
   readonly formData: Record<string, string> | null
 }
 
+interface LocaleParts {
+  readonly localeTabs: string
+  /** `?locale=xx` for the form and autosave: saves go to the locale on screen, not the default. */
+  readonly localeQuery: string
+}
+
+function buildLocaleParts (col: CollectionConfig, doc: DocRow | null, localeConfig: EditViewLocaleConfig | undefined): LocaleParts {
+  if (localeConfig === undefined || !col.fields.some(f => f.localized)) return { localeTabs: '', localeQuery: '' }
+  return {
+    localeTabs: renderLocaleTabs(col, doc, localeConfig),
+    localeQuery: `?locale=${escapeHtml(encodeURIComponent(localeConfig.currentLocale))}`
+  }
+}
+
 function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToken: string, relationContext: RelationContext | undefined, nonce: string | undefined, localeConfig: EditViewLocaleConfig | undefined): EditViewParts {
   const isNew = doc === null
   const slug = escapeHtml(col.slug)
   const id = !isNew ? escapeHtml(String(doc.id ?? '')) : ''
-  const action = isNew ? `/admin/${slug}/new` : `/admin/${slug}/${id}/edit`
   const hasConditionalFields = col.fields.some(f => f.condition !== undefined)
-  const hasLocalizedFields = col.fields.some(f => f.localized)
-  const localeTabs = localeConfig && hasLocalizedFields ? renderLocaleTabs(col, doc, localeConfig) : ''
+  const { localeTabs, localeQuery } = buildLocaleParts(col, doc, localeConfig)
+  const action = isNew ? `/admin/${slug}/new${localeQuery}` : `/admin/${slug}/${id}/edit${localeQuery}`
   // Layout fields (row, tabs, collapsible) have no column; their children do.
   const formData: Record<string, string> | null = doc
     ? Object.fromEntries(flattenFields(col.fields).map(f => [f.name, toFormValue(doc[f.name])]))
@@ -246,7 +259,7 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
   const statusBadge = renderStatusBadge(status)
   const actionButtons = renderActionButtons(isVersioned, isNew)
   const autosaveIndicator = isVersioned
-    ? `<val-autosave endpoint="/admin/${slug}/${id}/autosave" csrf-token="${escapeHtml(csrfToken)}"></val-autosave>`
+    ? `<val-autosave endpoint="/admin/${slug}/${id}/autosave${localeQuery}" csrf-token="${escapeHtml(csrfToken)}"></val-autosave>`
     : ''
   const historySection = historyLink ? `<div class="edit-meta">${historyLink}</div>` : ''
   const formSection = `${statusBadge}

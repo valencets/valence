@@ -15,6 +15,8 @@ import { renderListView } from './list-view.js'
 import type { ListViewPagination } from './list-view.js'
 import { readListFilters } from './list-filters.js'
 import { renderEditView, renderFormFieldsFragment } from './edit-view.js'
+import type { EditViewLocaleConfig } from './edit-view.js'
+import type { LocalizationConfig } from '../config/cms-config.js'
 import type { RelationContext } from './field-renderers.js'
 import { createLocalApi } from '../api/local-api.js'
 import { createGlobalRegistry } from '../schema/registry.js'
@@ -47,6 +49,7 @@ interface AdminOptions {
   readonly telemetrySiteId?: string | undefined
   readonly sessionMaxAge?: number | undefined
   readonly headTags?: readonly string[] | undefined
+  readonly localization?: LocalizationConfig | undefined
 }
 
 function wrapWithAuth (pool: DbPool, handler: AdminRouteHandler): AdminRouteHandler {
@@ -117,12 +120,13 @@ function renderErrorPage (
   formData: FormSnapshot,
   csrfToken: string,
   toast: FlashMessage,
-  relationContext?: RelationContext
+  relationContext?: RelationContext,
+  localeConfig?: EditViewLocaleConfig
 ): string {
   const docRow = Object.keys(formData).length > 0
     ? formData as FormSnapshot & { id?: string }
     : null
-  const content = renderEditView(col, docRow, csrfToken, relationContext)
+  const content = renderEditView(col, docRow, csrfToken, relationContext, undefined, localeConfig)
   return renderAdminLayout({ title, content, collections: allCollections, toast })
 }
 
@@ -138,7 +142,9 @@ export function createAdminRoutes (
   const allCollections = collections.getAll()
   const headTags = options.headTags
   const globals = createGlobalRegistry()
-  const api = createLocalApi(pool, collections, globals)
+  const localization = options.localization
+  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale)
+  const localeCodes = new Set(localization?.locales.map(l => l.code) ?? [])
   const CSRF_TTL_MS = 3_600_000
   const csrfTokens = new Map<string, number>()
   const loginLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 900_000 })
@@ -170,6 +176,28 @@ export function createAdminRoutes (
   // by the form submit.
   function checkCsrfKeep (submitted: string): boolean {
     return findCsrfToken(submitted) !== null
+  }
+
+  /**
+   * The locale an admin request works in: `?locale=` when it is a configured locale, else the
+   * default. Undefined when localization is off or the collection has no localized fields, so
+   * those collections read and write exactly as before.
+   */
+  function requestLocale (req: IncomingMessage, col: CollectionConfig): string | undefined {
+    if (localization === undefined || !col.fields.some(f => f.localized)) return undefined
+    const rawUrl = req.url ?? ''
+    const qIndex = rawUrl.indexOf('?')
+    const requested = new URLSearchParams(qIndex >= 0 ? rawUrl.slice(qIndex + 1) : '').get('locale') ?? ''
+    return localeCodes.has(requested) ? requested : localization.defaultLocale
+  }
+
+  function localeConfigFor (locale: string | undefined): EditViewLocaleConfig | undefined {
+    if (localization === undefined || locale === undefined) return undefined
+    return { currentLocale: locale, defaultLocale: localization.defaultLocale, locales: localization.locales }
+  }
+
+  function listUrl (col: CollectionConfig, locale: string | undefined): string {
+    return locale === undefined ? `/admin/${col.slug}` : `/admin/${col.slug}?locale=${encodeURIComponent(locale)}`
   }
 
   function freshCsrfToken (): string {
@@ -454,6 +482,7 @@ export function createAdminRoutes (
         const sort = rawSort
 
         const { viewFilters, queryFilters } = readListFilters(col, params, allowedFields)
+        const locale = requestLocale(req, col)
         const isUpload = col.upload !== undefined && col.upload !== false
         const viewMode = isUpload && params.get('view') === 'grid' ? 'grid' : 'table'
 
@@ -464,7 +493,8 @@ export function createAdminRoutes (
           page,
           perPage,
           filters: Object.keys(queryFilters).length > 0 ? queryFilters : undefined,
-          includeDrafts: true
+          includeDrafts: true,
+          locale
         }
 
         const result = await api.find(findArgs)
@@ -502,7 +532,8 @@ export function createAdminRoutes (
           dir,
           filters: Object.keys(viewFilters).length > 0 ? viewFilters : undefined,
           viewMode,
-          csrfToken: listCsrfToken
+          csrfToken: listCsrfToken,
+          localeConfig: localeConfigFor(locale)
         })
         const html = renderAdminLayout({
           title: col.labels?.plural ?? col.slug,
@@ -516,10 +547,10 @@ export function createAdminRoutes (
     })
 
     routes.set(`/admin/${col.slug}/new`, {
-      GET: wrap(async (_req, res) => {
+      GET: wrap(async (req, res) => {
         const token = freshCsrfToken()
         const relationContext = await buildRelationContext(col)
-        const content = renderEditView(col, null, token, relationContext)
+        const content = renderEditView(col, null, token, relationContext, undefined, localeConfigFor(requestLocale(req, col)))
         const html = renderAdminLayout({
           title: `New ${col.labels?.singular ?? col.slug}`,
           content,
@@ -529,10 +560,12 @@ export function createAdminRoutes (
         sendHtml(res, html)
       }),
       POST: wrap(async (req, res) => {
+        const locale = requestLocale(req, col)
+        const localeConfig = localeConfigFor(locale)
         const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, {}, token, { type: 'error', text: 'Bad request' })
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, {}, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
           closeIfTooLarge(res, bodyResult.error)
           sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
@@ -542,7 +575,7 @@ export function createAdminRoutes (
         const { _csrf, _action, ...data } = formData
         if (!submittedToken || !validateCsrf(submittedToken)) {
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
         }
@@ -551,21 +584,21 @@ export function createAdminRoutes (
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Validation failed: ${issues}` })
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
         const isDraft = String(_action ?? 'publish') === 'draft'
-        const result = await api.create({ collection: col.slug, data: stripUndefined(validation.data as DocumentData), draft: isDraft })
+        const result = await api.create({ collection: col.slug, data: stripUndefined(validation.data as DocumentData), draft: isDraft, locale })
         result.match(
           () => {
             setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} created successfully` })
-            res.writeHead(302, { Location: `/admin/${col.slug}` })
+            res.writeHead(302, { Location: listUrl(col, locale) })
             res.end()
           },
           (err) => {
             const token = freshCsrfToken()
-            const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${err.message}` })
+            const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${err.message}` }, undefined, localeConfig)
             sendHtml(res, html, 400)
           }
         )
@@ -706,6 +739,7 @@ export function createAdminRoutes (
     routes.set(`/admin/${col.slug}/:id/edit`, {
       GET: wrap(async (req, res, ctx) => {
         const id = ctx.id ?? ''
+        // Read raw: the form picks the locale's own value, never another locale's fallback
         const docResult = await api.findByID({ collection: col.slug, id, includeDrafts: true })
         const doc = docResult.match(
           (row) => row as { id: string, [key: string]: string | number | boolean | null | undefined } | null,
@@ -717,7 +751,7 @@ export function createAdminRoutes (
         }
         const token = freshCsrfToken()
         const relationContext = await buildRelationContext(col)
-        const content = renderEditView(col, doc, token, relationContext)
+        const content = renderEditView(col, doc, token, relationContext, undefined, localeConfigFor(requestLocale(req, col)))
         const html = renderAdminLayout({
           title: `Edit ${col.labels?.singular ?? col.slug}`,
           content,
@@ -728,10 +762,12 @@ export function createAdminRoutes (
       }),
       POST: wrap(async (req, res, ctx) => {
         const id = ctx.id ?? ''
+        const locale = requestLocale(req, col)
+        const localeConfig = localeConfigFor(locale)
         const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id }, token, { type: 'error', text: 'Bad request' })
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id }, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
           closeIfTooLarge(res, bodyResult.error)
           sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
@@ -741,7 +777,7 @@ export function createAdminRoutes (
         const { _csrf, _action, ...data } = formData
         if (!submittedToken || !validateCsrf(submittedToken)) {
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
         }
@@ -750,23 +786,23 @@ export function createAdminRoutes (
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Validation failed: ${issues}` })
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
         const shouldPublish = String(_action ?? '') === 'publish'
-        const result = await api.update({ collection: col.slug, id, data: stripUndefined(validation.data as DocumentData), publish: shouldPublish || undefined })
+        const result = await api.update({ collection: col.slug, id, data: stripUndefined(validation.data as DocumentData), publish: shouldPublish || undefined, locale })
         result.match(
           (updated) => {
             // Save revision on successful update
             saveRevision(pool, col.slug, id, updated as Record<string, string | number | boolean | null>)
             setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} updated successfully` })
-            res.writeHead(302, { Location: `/admin/${col.slug}` })
+            res.writeHead(302, { Location: listUrl(col, locale) })
             res.end()
           },
           (err) => {
             const token = freshCsrfToken()
-            const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Error: ${err.message}` })
+            const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Error: ${err.message}` }, undefined, localeConfig)
             sendHtml(res, html, 400)
           }
         )
@@ -837,7 +873,7 @@ export function createAdminRoutes (
           const saveData = validation.success
             ? stripUndefined(validation.data as DocumentData)
             : stripUndefined(data as DocumentData)
-          const result = await api.update({ collection: col.slug, id, data: saveData })
+          const result = await api.update({ collection: col.slug, id, data: saveData, locale: requestLocale(req, col) })
           result.match(
             () => {
               const savedAt = new Date().toISOString()

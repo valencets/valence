@@ -34,8 +34,27 @@ export interface ListViewArgs {
   readonly csrfToken?: string | undefined
 }
 
+/** The locale the list shows, when the collection is localized and the admin has locales. */
+function activeLocale (args: ListViewArgs): string | null {
+  if (args.localeConfig === undefined || !args.col.fields.some(f => f.localized)) return null
+  return args.localeConfig.currentLocale
+}
+
+function localeHiddenInput (args: ListViewArgs): string {
+  const locale = activeLocale(args)
+  return locale === null ? '' : `<input type="hidden" name="locale" value="${escapeHtml(locale)}">`
+}
+
+function editHref (args: ListViewArgs, safeSlug: string, safeId: string): string {
+  const locale = activeLocale(args)
+  const query = locale === null ? '' : `?locale=${escapeHtml(encodeURIComponent(locale))}`
+  return `/admin/${safeSlug}/${safeId}/edit${query}`
+}
+
 function baseParams (args: ListViewArgs): Record<string, string> {
   const p: Record<string, string> = {}
+  const locale = activeLocale(args)
+  if (locale !== null) p.locale = locale
   if (args.query) p.q = args.query
   if (args.sort) p.sort = args.sort
   if (args.dir) p.dir = args.dir
@@ -59,7 +78,7 @@ function buildQuery (base: Record<string, string>, overrides: Record<string, str
 
 function renderSearchBar (args: ListViewArgs): string {
   const val = escapeHtml(args.query ?? '')
-  return `<form method="GET" class="list-search">
+  return `<form method="GET" class="list-search">${localeHiddenInput(args)}
   <input type="search" name="q" value="${val}" placeholder="Search\u2026" class="form-input">
   <button type="submit" class="btn btn-primary">Search</button>
 </form>`
@@ -134,7 +153,7 @@ function renderFilters (args: ListViewArgs): string {
     if (f.type === 'boolean') parts.push(renderBooleanFilter(args, f))
   }
   if (parts.length === 0) return ''
-  return `<form method="GET" class="list-filters">${parts.join('\n')}</form>`
+  return `<form method="GET" class="list-filters">${localeHiddenInput(args)}${parts.join('\n')}</form>`
 }
 
 function paginationLink (label: string, page: number, args: ListViewArgs, disabled: boolean): string {
@@ -190,7 +209,8 @@ function resolveCellValue (raw: string | number | boolean | null, localized: boo
   if (localized && localeConfig && raw !== null && raw !== undefined) {
     if (typeof raw === 'string') {
       const parsed = safeParseJson(raw)
-      if (parsed !== null) {
+      // Only a locale map; a title that is itself JSON text ("2024", "[1]") shows as written
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return String(parsed[localeConfig.currentLocale] ?? '')
       }
     }
@@ -271,7 +291,7 @@ function renderTable (args: ListViewArgs): string {
       ? `<td><span class="status-badge status-${escapeHtml(String(doc._status ?? 'draft'))}">${doc._status === 'published' ? 'Published' : 'Draft'}</span></td>`
       : ''
     const rowCheck = `<td><input type="checkbox" name="ids" value="${safeId}" class="bulk-row-check"></td>`
-    return `<tr>${rowCheck}<td><a href="/admin/${safeSlug}/${safeId}/edit">${safeId.slice(0, 8)}\u2026</a></td>${cells}${statusCell}<td class="actions-cell"><a href="/admin/${safeSlug}/${safeId}/edit" class="action-link">Edit</a></td></tr>`
+    return `<tr>${rowCheck}<td><a href="${editHref(args, safeSlug, safeId)}">${safeId.slice(0, 8)}\u2026</a></td>${cells}${statusCell}<td class="actions-cell"><a href="${editHref(args, safeSlug, safeId)}" class="action-link">Edit</a></td></tr>`
   }).join('\n')
   const tableHtml = `<table>
   <thead><tr><th><input type="checkbox" class="bulk-select-all"></th><th>ID</th>${headerCells}${statusHeader}<th>Actions</th></tr></thead>
