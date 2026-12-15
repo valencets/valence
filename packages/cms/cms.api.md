@@ -445,6 +445,9 @@ export interface EmailFieldConfig extends FieldBaseConfig {
 // @public (undocumented)
 export function escapeHtml(str: string): string;
 
+// @public
+export type ExistingTables = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
 // @public (undocumented)
 export const field: {
     text(opts: Omit<TextFieldConfig, "type">): TextFieldConfig;
@@ -586,6 +589,9 @@ export function generateOpenApiSpec(collections: CollectionRegistry): OpenApiSpe
 
 // @public (undocumented)
 export function generatePartialSchema(fields: readonly FieldConfig[]): ZodObject;
+
+// @public
+export function generateSchemaSyncSql(collections: readonly CollectionConfig[], existing: ExistingTables, options?: SchemaSyncOptions): Result<SchemaSyncPlan, CmsError>;
 
 // @public
 export function generateToken(length?: number): Result<string, TokenError>;
@@ -1038,6 +1044,17 @@ export interface SchemaChanges {
     readonly changed: readonly FieldConfig[];
     // (undocumented)
     readonly removed: readonly string[];
+}
+
+// @public (undocumented)
+export interface SchemaSyncOptions {
+    readonly defaultLocale?: string | undefined;
+}
+
+// @public (undocumented)
+export interface SchemaSyncPlan {
+    readonly notes: readonly string[];
+    readonly sql: string;
 }
 
 // @public (undocumented)

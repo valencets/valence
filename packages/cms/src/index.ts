@@ -70,6 +70,7 @@ export {
   generateCreateTable,
   generateCreateTableSql,
   generateAlterTableSql,
+  generateSchemaSyncSql,
   safeQuery
 } from './db/index.js'
 
@@ -82,6 +83,9 @@ export type {
   CollectionQueryBuilder,
   MigrationOutput,
   SchemaChanges,
+  ExistingTables,
+  SchemaSyncOptions,
+  SchemaSyncPlan,
   SqlValue,
   DocumentRow,
   DocumentData

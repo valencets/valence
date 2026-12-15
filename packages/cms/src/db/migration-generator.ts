@@ -7,6 +7,7 @@ import type { CmsError } from '../schema/types.js'
 import { getColumnType, getColumnConstraints } from './column-map.js'
 import { isValidIdentifier } from './sql-sanitize.js'
 import { getUploadConfig, injectMediaFields } from '../media/media-config.js'
+import { injectAuthFields } from '../auth/auth-config.js'
 import { flattenFields } from '../schema/field-utils.js'
 
 export interface MigrationOutput {
@@ -69,8 +70,10 @@ function buildIndexStatements (collection: CollectionConfig): Result<string[], C
   return ok(statements)
 }
 
+// Hidden fields (an auth collection's password_hash) stay out of the search
+// index: nobody should find a user by typing part of their hash.
 function getSearchableFields (collection: CollectionConfig): readonly FieldConfig[] {
-  return flattenFields(collection.fields).filter(f => SEARCHABLE_FIELD_TYPES.has(f.type))
+  return flattenFields(collection.fields).filter(f => SEARCHABLE_FIELD_TYPES.has(f.type) && f.hidden !== true)
 }
 
 // A localized column is JSONB ({ "en": ..., "es": ... }); COALESCE with '' would make Postgres
@@ -83,7 +86,7 @@ function buildTsvectorExpression (fields: readonly FieldConfig[], hasLocalizatio
     .join(' || ')
 }
 
-function buildSearchStatements (collection: CollectionConfig, hasLocalization: boolean): string[] {
+function buildSearchStatements (collection: CollectionConfig, hasLocalization: boolean, replaceTrigger = false): string[] {
   const slug = collection.slug
   const searchFields = getSearchableFields(collection)
   if (searchFields.length === 0) return []
@@ -104,10 +107,54 @@ function buildSearchStatements (collection: CollectionConfig, hasLocalization: b
     'END;',
     '$$ LANGUAGE plpgsql;',
     '',
+    ...(replaceTrigger ? [`DROP TRIGGER IF EXISTS "${triggerName}" ON "${slug}";`] : []),
     `CREATE TRIGGER "${triggerName}"`,
     `  BEFORE INSERT OR UPDATE ON "${slug}"`,
     `  FOR EACH ROW EXECUTE FUNCTION ${functionName}();`
   ]
+}
+
+interface ColumnEntry {
+  readonly name: string
+  readonly def: string
+}
+
+function buildSystemColumns (collection: CollectionConfig): ColumnEntry[] {
+  const entries: ColumnEntry[] = []
+  const uploadConfig = getUploadConfig(collection)
+  if (uploadConfig !== null) {
+    if (uploadConfig.focalPoint) {
+      entries.push({ name: 'focalX', def: '"focalX" NUMERIC DEFAULT 0.5' })
+      entries.push({ name: 'focalY', def: '"focalY" NUMERIC DEFAULT 0.5' })
+    }
+    if (uploadConfig.imageSizes && uploadConfig.imageSizes.length > 0) {
+      entries.push({ name: 'sizes', def: '"sizes" JSONB' })
+    }
+  }
+  if (collection.versions?.drafts) {
+    entries.push({ name: '_status', def: '"_status" TEXT NOT NULL DEFAULT \'draft\' CHECK ("_status" IN (\'draft\', \'published\'))' })
+    entries.push({ name: 'publish_at', def: '"publish_at" TIMESTAMPTZ' })
+  }
+  if (collection.timestamps) {
+    entries.push({ name: 'created_at', def: '"created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()' })
+    entries.push({ name: 'updated_at', def: '"updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()' })
+  }
+  entries.push({ name: 'deleted_at', def: '"deleted_at" TIMESTAMPTZ' })
+  if (getSearchableFields(collection).length > 0) {
+    entries.push({ name: 'search_vector', def: '"search_vector" TSVECTOR' })
+  }
+  return entries
+}
+
+// Every column the CMS writes for a collection, in table order.
+function buildColumnEntries (collection: CollectionConfig, hasLocalization: boolean): Result<ColumnEntry[], CmsError> {
+  const entries: ColumnEntry[] = [{ name: 'id', def: '"id" UUID PRIMARY KEY DEFAULT gen_random_uuid()' }]
+  for (const f of flattenFields(collection.fields)) {
+    const colResult = buildColumnDef(f, hasLocalization)
+    if (colResult.isErr()) return err(colResult.error)
+    entries.push({ name: f.name, def: colResult.value })
+  }
+  return ok([...entries, ...buildSystemColumns(collection)])
 }
 
 export function generateCreateTableSql (inputCollection: CollectionConfig, hasLocalization?: boolean): string {
@@ -116,42 +163,9 @@ export function generateCreateTableSql (inputCollection: CollectionConfig, hasLo
   const slugErr = checkIdentifier(collection.slug)
   if (slugErr) return `-- ERROR: ${slugErr.message}`
 
-  const columns: string[] = [
-    '  "id" UUID PRIMARY KEY DEFAULT gen_random_uuid()'
-  ]
-
-  for (const f of flattenFields(collection.fields)) {
-    const colResult = buildColumnDef(f, hasLocalization ?? false)
-    if (colResult.isErr()) return `-- ERROR: ${colResult.error.message}`
-    columns.push(`  ${colResult.value}`)
-  }
-
-  const uploadConfig = getUploadConfig(collection)
-  if (uploadConfig !== null) {
-    if (uploadConfig.focalPoint) {
-      columns.push('  "focalX" NUMERIC DEFAULT 0.5')
-      columns.push('  "focalY" NUMERIC DEFAULT 0.5')
-    }
-    if (uploadConfig.imageSizes && uploadConfig.imageSizes.length > 0) {
-      columns.push('  "sizes" JSONB')
-    }
-  }
-
-  if (collection.versions?.drafts) {
-    columns.push('  "_status" TEXT NOT NULL DEFAULT \'draft\' CHECK ("_status" IN (\'draft\', \'published\'))')
-    columns.push('  "publish_at" TIMESTAMPTZ')
-  }
-
-  if (collection.timestamps) {
-    columns.push('  "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()')
-    columns.push('  "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()')
-  }
-
-  columns.push('  "deleted_at" TIMESTAMPTZ')
-
-  if (getSearchableFields(collection).length > 0) {
-    columns.push('  "search_vector" TSVECTOR')
-  }
+  const entriesResult = buildColumnEntries(collection, hasLocalization ?? false)
+  if (entriesResult.isErr()) return `-- ERROR: ${entriesResult.error.message}`
+  const columns = entriesResult.value.map(e => `  ${e.def}`)
 
   const fkResult = buildForeignKeys(flattenFields(collection.fields))
   if (fkResult.isErr()) return `-- ERROR: ${fkResult.error.message}`
@@ -219,4 +233,156 @@ export function generateCreateTable (collection: CollectionConfig, hasLocalizati
     up: generateCreateTableSql(collection, hasLocalization),
     down: `DROP TABLE IF EXISTS "${collection.slug}" CASCADE;`
   })
+}
+
+/** Columns of the tables already in the database: table name to column name
+ *  to type, as information_schema.columns.data_type reports it (text, jsonb, uuid, ...). */
+export type ExistingTables = ReadonlyMap<string, ReadonlyMap<string, string>>
+
+export interface SchemaSyncOptions {
+  /** Set when the app has localization: localized fields become JSONB, and
+   *  existing values are kept under this locale. */
+  readonly defaultLocale?: string | undefined
+}
+
+export interface SchemaSyncPlan {
+  /** The migration, or '' when the database already matches the config. */
+  readonly sql: string
+  /** Differences the migration leaves alone, for a person to decide. */
+  readonly notes: readonly string[]
+}
+
+interface TableSync {
+  readonly statements: readonly string[]
+  readonly notes: readonly string[]
+}
+
+// Interpolated into SQL as a string literal, so only plain language tags.
+const LOCALE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/
+
+function referencedSlugs (collection: CollectionConfig): readonly string[] {
+  return flattenFields(collection.fields).flatMap(f =>
+    (f.type === 'relation' || f.type === 'media') && 'relationTo' in f ? [f.relationTo] : [])
+}
+
+// A new table's foreign keys need the tables they point at; cycles keep config order.
+function orderByReferences (collections: readonly CollectionConfig[]): CollectionConfig[] {
+  const pending = new Map(collections.map(c => [c.slug, c]))
+  const ordered: CollectionConfig[] = []
+  while (pending.size > 0) {
+    const waiting = [...pending.values()]
+    const ready = waiting.find(c => referencedSlugs(c).every(s => s === c.slug || !pending.has(s))) ?? waiting[0]
+    if (ready === undefined) break
+    ordered.push(ready)
+    pending.delete(ready.slug)
+  }
+  return ordered
+}
+
+function addColumnStatements (slug: string, added: readonly ColumnEntry[]): string[] {
+  const statements: string[] = []
+  for (const e of added) {
+    if (e.def.includes('NOT NULL') && !e.def.includes('DEFAULT')) {
+      statements.push(`-- Fails if "${slug}" already has rows: "${e.name}" is NOT NULL with no default. Fill it or add a default first.`)
+    }
+    statements.push(`ALTER TABLE "${slug}" ADD COLUMN IF NOT EXISTS ${e.def};`)
+  }
+  return statements
+}
+
+function addedFieldStatements (collection: CollectionConfig, addedFields: readonly FieldConfig[]): Result<string[], CmsError> {
+  const statements: string[] = []
+  const fkResult = buildForeignKeys(addedFields)
+  if (fkResult.isErr()) return err(fkResult.error)
+  for (const fk of fkResult.value) {
+    statements.push(`ALTER TABLE "${collection.slug}" ADD ${fk.trim()};`)
+  }
+  const indexResult = buildIndexStatements({ ...collection, fields: addedFields })
+  if (indexResult.isErr()) return err(indexResult.error)
+  return ok([...statements, ...indexResult.value])
+}
+
+function localizeStatement (slug: string, name: string, locale: string): string {
+  return `ALTER TABLE "${slug}" ALTER COLUMN "${name}" TYPE JSONB USING CASE WHEN "${name}" IS NULL THEN NULL ELSE jsonb_build_object('${locale}', "${name}") END;`
+}
+
+function tableNotes (slug: string, entries: readonly ColumnEntry[], columns: ReadonlyMap<string, string>): string[] {
+  const notes: string[] = []
+  const expected = new Map(entries.map(e => [e.name, e.def]))
+  for (const [name, type] of columns) {
+    const def = expected.get(name)
+    if (def === undefined) {
+      notes.push(`${slug}.${name} is in the database but not in the config; migrations never drop columns.`)
+    } else if (type.toLowerCase() === 'jsonb' && !def.startsWith(`"${name}" JSONB`)) {
+      notes.push(`${slug}.${name} is JSONB in the database but the config makes it ${def.slice(name.length + 3).split(' ')[0] ?? ''}; it was left as it is.`)
+    }
+  }
+  return notes
+}
+
+function syncTable (collection: CollectionConfig, columns: ReadonlyMap<string, string>, locale: string | undefined): Result<TableSync, CmsError> {
+  const slug = collection.slug
+  const entriesResult = buildColumnEntries(collection, locale !== undefined)
+  if (entriesResult.isErr()) return err(entriesResult.error)
+  const entries = entriesResult.value
+  const added = entries.filter(e => !columns.has(e.name))
+  const addedNames = new Set(added.map(e => e.name))
+  const fields = flattenFields(collection.fields)
+
+  const fieldResult = addedFieldStatements(collection, fields.filter(f => addedNames.has(f.name)))
+  if (fieldResult.isErr()) return err(fieldResult.error)
+
+  const toLocalize = locale === undefined
+    ? []
+    : fields.filter(f => f.localized === true && columns.has(f.name) && columns.get(f.name)?.toLowerCase() !== 'jsonb')
+  const localized = toLocalize.map(f => localizeStatement(slug, f.name, locale ?? ''))
+
+  const changed = new Set([...addedNames, ...toLocalize.map(f => f.name)])
+  const searchTouched = changed.has('search_vector') || getSearchableFields(collection).some(f => changed.has(f.name))
+  const search = searchTouched
+    ? [...buildSearchStatements(collection, locale !== undefined, true), '', `UPDATE "${slug}" SET "search_vector" = NULL;`]
+    : []
+
+  const statements = [...addColumnStatements(slug, added), ...fieldResult.value, ...localized, ...search]
+  return ok({ statements, notes: tableNotes(slug, entries, columns) })
+}
+
+/**
+ * The migration that brings a database up to a set of collections: creates
+ * missing tables, adds missing columns, and when `defaultLocale` is set turns
+ * localized fields' columns into JSONB, keeping each existing value under the
+ * default locale. It never drops or retypes anything else; such differences
+ * come back as notes.
+ */
+export function generateSchemaSyncSql (
+  collections: readonly CollectionConfig[],
+  existing: ExistingTables,
+  options: SchemaSyncOptions = {}
+): Result<SchemaSyncPlan, CmsError> {
+  const locale = options.defaultLocale
+  if (locale !== undefined && !LOCALE_TAG.test(locale)) {
+    return err({ code: CmsErrorCode.INVALID_INPUT, message: `Invalid default locale: ${locale}` })
+  }
+  const prepared = collections.map(c => injectMediaFields(injectAuthFields(c)))
+  const badSlug = prepared.map(c => checkIdentifier(c.slug)).find(e => e !== null)
+  if (badSlug) return err(badSlug)
+
+  const parts: string[] = []
+  for (const c of orderByReferences(prepared.filter(c => !existing.has(c.slug)))) {
+    const sql = generateCreateTableSql(c, locale !== undefined)
+    if (sql.startsWith('-- ERROR: ')) return err({ code: CmsErrorCode.INVALID_INPUT, message: sql.slice('-- ERROR: '.length) })
+    parts.push(sql)
+  }
+
+  const notes: string[] = []
+  for (const c of prepared) {
+    const columns = existing.get(c.slug)
+    if (columns === undefined) continue
+    const result = syncTable(c, columns, locale)
+    if (result.isErr()) return err(result.error)
+    if (result.value.statements.length > 0) parts.push(result.value.statements.join('\n'))
+    notes.push(...result.value.notes)
+  }
+
+  return ok({ sql: parts.join('\n\n'), notes })
 }
