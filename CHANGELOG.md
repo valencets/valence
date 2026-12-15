@@ -84,6 +84,11 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 
 ### Fixes and additions
 
+- cms: the admin list and array controls work under the admin CSP (#388): the status filter
+  queries `_status` and stays marked, filters on names that are not columns are ignored instead
+  of emptying the list, `?view=grid` shows the grid on upload collections, select filters and the
+  locale selector no longer use inline `onchange` (the nonce-only CSP blocked them), select all
+  checks every row, and array fields show their rows and add, edit and remove them.
 - cms: uploading from a media field in the admin works (#390): the client sends the raw file
   with `X-Filename`, the field keeps the new document's id, and a required media field that
   already has a value no longer asks for the file again.

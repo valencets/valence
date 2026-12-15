@@ -48,13 +48,18 @@ src/
   Session cookies: `httpOnly; SameSite=Lax; Secure` (Secure follows transport). CSRF token on all admin forms.
 - Admin views are plain HTML strings — no template engine, no client framework. Interactivity comes from
   `@valencets/ui` components and `@valencets/reactive` signals.
+- The admin CSP allows scripts by nonce only, so inline `on*` attributes never run. Render a class or
+  `data-*` hook and add the listener in `admin/editor/` (wired from `admin-client.ts`):
+  `list-controls-client.ts` (filter selects, locale selector, select all), `array-field-client.ts`
+  (array rows), `blocks-client.ts`, `media-upload-client.ts`. `list-controls-client.test.ts` fails on an inline handler in the list view.
 
 ## Adding a field type (7 steps, TDD each)
 
 Admin forms post `application/x-www-form-urlencoded`. `decodeAdminForm` keeps one string per key
 except for multiselect (every value, after an empty marker), array and blocks (the JSON their hidden
 input carries) and group (rebuilt from `group[child]` inputs). Nested inputs (group children, block
-children) never use a bare child name, or they would post as a collection field.
+children, array rows `items[i][child]`) never use a bare child name, or they would post as a
+collection field. Array rows are rendered from the stored JSON, with a blank row in a `<template>`.
 
 1. `schema/field-types.ts` — add to `FieldType` const + discriminated union
 2. `schema/fields.ts` — factory function
