@@ -37,7 +37,7 @@ describe('local API locale support', () => {
     expect(sql).not.toContain('COALESCE')
   })
 
-  it('create with locale wraps localized fields as JSON', async () => {
+  it('create with locale wraps localized fields in a locale object for the JSONB column', async () => {
     const { pool, api } = setupLocalizedApi()
     await api.create({
       collection: 'posts',
@@ -46,8 +46,8 @@ describe('local API locale support', () => {
     })
     const calls = (pool.sql as ReturnType<typeof import('vitest').vi.fn> & { unsafe: ReturnType<typeof import('vitest').vi.fn> }).unsafe.mock.calls
     const params = calls[0]?.[1] ?? []
-    const titleParam = params.find((p: string) => typeof p === 'string' && p.includes('"en"'))
-    expect(titleParam).toBeDefined()
+    // An object, which the driver serializes once; a JSON string was stored as a JSON string
+    expect(params).toContainEqual({ en: 'Hello' })
   })
 
   it('create with locale does not wrap non-localized fields', async () => {

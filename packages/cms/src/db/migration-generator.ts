@@ -69,27 +69,29 @@ function buildIndexStatements (collection: CollectionConfig): Result<string[], C
   return ok(statements)
 }
 
-function getSearchableFieldNames (collection: CollectionConfig): readonly string[] {
-  return flattenFields(collection.fields)
-    .filter(f => SEARCHABLE_FIELD_TYPES.has(f.type))
-    .map(f => f.name)
+function getSearchableFields (collection: CollectionConfig): readonly FieldConfig[] {
+  return flattenFields(collection.fields).filter(f => SEARCHABLE_FIELD_TYPES.has(f.type))
 }
 
-function buildTsvectorExpression (fields: readonly string[]): string {
+// A localized column is JSONB ({ "en": ..., "es": ... }); COALESCE with '' would make Postgres
+// parse '' as JSON and reject every write. to_tsvector(jsonb) indexes every locale's strings.
+function buildTsvectorExpression (fields: readonly FieldConfig[], hasLocalization: boolean): string {
   return fields
-    .map(f => `to_tsvector('english', COALESCE(NEW."${f}", ''))`)
+    .map(f => resolveColumnType(f, hasLocalization) === 'JSONB'
+      ? `to_tsvector('english', COALESCE(NEW."${f.name}", '{}'::jsonb))`
+      : `to_tsvector('english', COALESCE(NEW."${f.name}", ''))`)
     .join(' || ')
 }
 
-function buildSearchStatements (collection: CollectionConfig): string[] {
+function buildSearchStatements (collection: CollectionConfig, hasLocalization: boolean): string[] {
   const slug = collection.slug
-  const searchFields = getSearchableFieldNames(collection)
+  const searchFields = getSearchableFields(collection)
   if (searchFields.length === 0) return []
 
   const indexName = `${slug}_search_idx`
   const functionName = `${slug}_search_update`
   const triggerName = `${slug}_search_update`
-  const tsvectorExpr = buildTsvectorExpression(searchFields)
+  const tsvectorExpr = buildTsvectorExpression(searchFields, hasLocalization)
 
   return [
     '',
@@ -147,8 +149,7 @@ export function generateCreateTableSql (inputCollection: CollectionConfig, hasLo
 
   columns.push('  "deleted_at" TIMESTAMPTZ')
 
-  const searchFields = getSearchableFieldNames(collection)
-  if (searchFields.length > 0) {
+  if (getSearchableFields(collection).length > 0) {
     columns.push('  "search_vector" TSVECTOR')
   }
 
@@ -167,7 +168,7 @@ export function generateCreateTableSql (inputCollection: CollectionConfig, hasLo
     parts.push(...indexResult.value)
   }
 
-  const searchStatements = buildSearchStatements(collection)
+  const searchStatements = buildSearchStatements(collection, hasLocalization ?? false)
   if (searchStatements.length > 0) {
     parts.push(...searchStatements)
   }

@@ -141,15 +141,17 @@ function wrapLocalizedFields (
   locale: string
 ): DocumentData {
   const localizedNames = new Set(fields.filter(f => f.localized).map(f => f.name))
-  const wrapped: Record<string, SqlValue> = {}
+  const wrapped: Record<string, SqlValue | { readonly [locale: string]: SqlValue }> = {}
   for (const [key, value] of Object.entries(data)) {
     if (localizedNames.has(key) && value !== null && value !== undefined) {
-      wrapped[key] = JSON.stringify({ [locale]: value }) as SqlValue
+      // An object, not a JSON string: the driver serializes JSONB parameters itself, so a
+      // string would be stored as a JSON string and a later locale merge would make an array.
+      wrapped[key] = { [locale]: value }
     } else {
       wrapped[key] = value
     }
   }
-  return wrapped
+  return wrapped as DocumentData
 }
 
 function filterReadAccess (
