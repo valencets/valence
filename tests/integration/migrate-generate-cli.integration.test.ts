@@ -190,16 +190,15 @@ describe.skipIf(!isTestPostgresRunning())('valence migrate:generate with localiz
     server.stderr?.on('data', (c: Buffer) => { out += c.toString() })
     expect(await until(() => out.includes('server running'), 20_000), out).toBe(true)
 
-    const id = '00000000-0000-4000-8000-000000000001'
-    const es = await fetch(`http://127.0.0.1:${port}/api/pages/${id}?locale=es`)
+    const list = async (locale: string): Promise<Response> => await fetch(`http://127.0.0.1:${port}/api/pages?locale=${locale}`)
+    const es = await list('es')
     expect(es.status).toBe(200)
-    const esDoc = await es.json() as { title: unknown, summary: unknown }
-    expect(esDoc.title).toBe('Hola')
+    const [esDoc] = (await es.json() as { docs: Array<{ title: unknown, summary: unknown }> }).docs
+    expect(esDoc?.title).toBe('Hola')
     // Spanish has no summary yet: reads fall back to the default locale.
-    expect(esDoc.summary).toBe('First page')
-    const en = await (await fetch(`http://127.0.0.1:${port}/api/pages/${id}?locale=en`)).json() as { title: unknown }
-    expect(en.title).toBe('Hello')
-    const bad = await fetch(`http://127.0.0.1:${port}/api/pages/${id}?locale=fr`)
-    expect(bad.status).toBe(400)
+    expect(esDoc?.summary).toBe('First page')
+    const [enDoc] = (await (await list('en')).json() as { docs: Array<{ title: unknown }> }).docs
+    expect(enDoc?.title).toBe('Hello')
+    expect((await list('fr')).status).toBe(400)
   }, 60_000)
 })

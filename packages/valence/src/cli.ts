@@ -1,5 +1,5 @@
 import { writeFile, mkdir } from 'node:fs/promises'
-import { join, dirname, resolve, sep } from 'node:path'
+import { join, dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
@@ -30,12 +30,14 @@ import { collectAdminAnswers, createMutableOutput, insertAdminUser } from './use
 import { toDevDbConfig, ensureDevDatabase, ensureDatabase, EnsureDatabaseStatus } from './dev-database.js'
 import { createLateStoreReader } from './late-store-reader.js'
 import { rejectDeclaredOversize } from './declared-body-limit.js'
+import { generateMigration } from './migrate-generate.js'
 
 const COMMANDS = {
   init: 'Create a new Valence project',
   dev: 'Start the development server',
   start: 'Start the production server',
   migrate: 'Run pending database migrations',
+  'migrate:generate': 'Write a migration for changes in valence.config.ts',
   build: 'Build the project for production',
   'user:create': 'Create an admin user',
   learn: 'Manage learn mode tutorial',
@@ -49,6 +51,7 @@ const commandMap: Record<Command, (args: ReadonlyArray<string>) => Promise<void>
   dev: runDev,
   start: runStart,
   migrate: runMigrate,
+  'migrate:generate': runMigrateGenerate,
   build: runBuild,
   'user:create': runUserCreate,
   learn: runLearn,
@@ -87,6 +90,14 @@ const COMMAND_HELP: Record<Command, string> = {
 
   Applies pending migrations from migrations/. Targets <DB_NAME>_dev
   (or DB_NAME_DEV) unless NODE_ENV=production, then DB_NAME.`,
+  'migrate:generate': `  Usage: valence migrate:generate [name]
+
+  Compares valence.config.ts with the database and writes the migration
+  that closes the gap to migrations/NNN-<name>.sql (name defaults to
+  "schema"): new tables, new columns, and with localization, localized
+  fields turned into JSONB. It never drops a column. Run "valence migrate"
+  first; review the file, then run "valence migrate" again to apply it.
+  Targets the same database as valence migrate.`,
   build: `  Usage: valence build
 
   Type-checks the project with tsc.`,
@@ -1146,6 +1157,40 @@ async function runMigrate (): Promise<void> {
     log('Migration failed.')
     process.exit(1)
   }
+}
+
+// -- migrate:generate --
+
+async function runMigrateGenerate (args: ReadonlyArray<string>): Promise<void> {
+  const config = loadEnvConfig()
+  if (!config) {
+    console.error('  Error: missing .env or database configuration. Run from your project root.')
+    process.exit(1)
+  }
+  const loadedConfig = await loadUserConfig()
+  if (!loadedConfig) {
+    console.error('  Error: could not load valence.config.ts. Make sure it exists and exports defineConfig().')
+    process.exit(1)
+  }
+
+  log(`Comparing valence.config.ts with database "${config.database}"...`)
+  const result = await generateMigration({
+    projectDir: process.cwd(),
+    db: config,
+    collections: loadedConfig.collections,
+    localization: loadedConfig.localization,
+    name: args.find(a => !a.startsWith('-')) ?? 'schema'
+  })
+  if (result.isErr()) {
+    console.error(`  Error: ${result.error.message}`)
+    process.exit(1)
+  }
+  for (const note of result.value.notes) log(`Note: ${note}`)
+  if (result.value.file === undefined) {
+    log('The database matches valence.config.ts; no migration written.')
+    return
+  }
+  log(`Wrote ${relative(process.cwd(), result.value.file)}. Review it, then run "valence migrate".`)
 }
 
 // -- user:create --
