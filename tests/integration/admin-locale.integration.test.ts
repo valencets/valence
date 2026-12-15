@@ -211,4 +211,15 @@ describe('admin localization', () => {
     expect(textOf(res.text, '.locale-tab-active')).toEqual(['Español'])
     expect(renderedForm(res.text).action).toBe(form.action)
   })
+
+  it('the dashboard lists a localized title in the default locale, not as an object', async () => {
+    await seed({ en: 'Hello', es: 'Hola' }, 'hello')
+
+    const res = await request.get('/admin')
+
+    expect(res.status).toBe(200)
+    const cells = textOf(res.text, 'td').join('|')
+    expect(cells).toContain('Hello')
+    expect(cells).not.toContain('[object Object]')
+  })
 })

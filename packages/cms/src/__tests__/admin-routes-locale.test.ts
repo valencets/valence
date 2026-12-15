@@ -131,4 +131,18 @@ describe('admin localization (buildCms → admin routes)', () => {
     expect(out.location()).toBe('/admin/pages?locale=es')
     expect(allSql(pool)).toContain('jsonb_build_object(\'es\'')
   })
+
+  it('relation options from a localized collection are labelled in the default locale', async () => {
+    const links = collection({
+      slug: 'links',
+      fields: [field.text({ name: 'label', required: true }), field.relation({ name: 'page', relationTo: 'pages' })]
+    })
+    const pool = makeMockPool([{ id: 'p1', title: 'Hello', slug: 'hello' }])
+    const built = buildCms({ db: pool, secret: 'test-secret', collections: [pages, links], requireAuth: false, localization })
+    if (built.isErr()) throw new Error(built.error.message)
+    const out = capture()
+    await built.value.adminRoutes.get('/admin/links/new')?.GET?.(getReq('/admin/links/new'), out.res, {})
+
+    expect(allSql(pool)).toContain('COALESCE("title"->>\'en\', "title"->>\'en\') AS "title"')
+  })
 })
