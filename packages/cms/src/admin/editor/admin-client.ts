@@ -2,6 +2,7 @@ import { ResultAsync } from '@valencets/resultkit'
 import { themeManager, ThemeMode, createTokenSheet } from '@valencets/ui'
 import overrideCss from '../styles/km-overrides.css'
 import { initBlocksFields } from './blocks-client.js'
+import { initMediaUploads } from './media-upload-client.js'
 
 // Kinetic Monolith: set dark theme + overrides BEFORE registering components
 // so elements adopt the correct sheet on first connect
@@ -69,46 +70,4 @@ if (conditionalForm) {
 }
 
 // Wire up media upload fields
-const mediaUploads = document.querySelectorAll<HTMLElement>('.media-drop-zone')
-for (const wrap of mediaUploads) {
-  const endpoint = wrap.getAttribute('data-upload-endpoint')
-  const fileInput = wrap.querySelector<HTMLInputElement>('input[type="file"]')
-  const hiddenInput = wrap.querySelector<HTMLInputElement>('input[type="hidden"]')
-  const preview = wrap.querySelector<HTMLElement>('.media-preview')
-  if (!endpoint || !fileInput || !hiddenInput) continue
-  fileInput.addEventListener('change', () => {
-    const file = fileInput.files?.[0]
-    if (!file) return
-    const formData = new FormData()
-    formData.append('file', file)
-    const upload = async (): Promise<void> => {
-      const res = await fetch(endpoint, { method: 'POST', body: formData })
-      const json = await res.json() as { filename?: string; id?: string }
-      const value = json.id ?? json.filename ?? ''
-      hiddenInput.value = value
-      if (preview) {
-        if (file.type.startsWith('image/')) {
-          const img = document.createElement('img')
-          img.src = `/media/${encodeURIComponent(value)}`
-          img.alt = ''
-          preview.replaceChildren(img)
-        } else {
-          const span = document.createElement('span')
-          span.textContent = file.name
-          preview.replaceChildren(span)
-        }
-      }
-    }
-    ResultAsync.fromPromise(upload(), () => undefined).match(
-      () => undefined,
-      () => {
-        if (preview) {
-          const span = document.createElement('span')
-          span.style.color = 'var(--val-color-error)'
-          span.textContent = 'Upload failed'
-          preview.replaceChildren(span)
-        }
-      }
-    )
-  })
-}
+initMediaUploads(document)
