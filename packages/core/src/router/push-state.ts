@@ -458,6 +458,7 @@ export function initRouter (
     const state = toHistoryStateShape(popEvent.state)
     const url = state?.url ?? window.location.href
     navigationSeq += 1
+    const seq = navigationSeq
 
     const startTime = performance.now()
 
@@ -480,7 +481,12 @@ export function initRouter (
           detail: perfDetail
         }))
         scrollRestore.restorePosition(state)
-      }, () => undefined)
+      }, (error) => {
+        // The URL already shows the history entry; reload it rather than leave
+        // the previous page's content under it.
+        if (seq !== navigationSeq || error.code === RouterErrorCode.AUTH_REDIRECT) return
+        window.location.reload()
+      })
   }
 
   function onClick (event: Event): void {
