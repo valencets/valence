@@ -39,6 +39,7 @@ function baseParams (args: ListViewArgs): Record<string, string> {
   if (args.query) p.q = args.query
   if (args.sort) p.sort = args.sort
   if (args.dir) p.dir = args.dir
+  if (args.viewMode === 'grid') p.view = 'grid'
   if (args.filters) {
     for (const [k, v] of Object.entries(args.filters)) {
       if (v) p[k] = v

@@ -443,6 +443,8 @@ export function createAdminRoutes (
         const sort = rawSort
 
         const { viewFilters, queryFilters } = readListFilters(col, params, allowedFields)
+        const isUpload = col.upload !== undefined && col.upload !== false
+        const viewMode = isUpload && params.get('view') === 'grid' ? 'grid' : 'table'
 
         const findArgs = {
           collection: col.slug,
@@ -488,6 +490,7 @@ export function createAdminRoutes (
           sort,
           dir,
           filters: Object.keys(viewFilters).length > 0 ? viewFilters : undefined,
+          viewMode,
           csrfToken: listCsrfToken
         })
         const html = renderAdminLayout({
