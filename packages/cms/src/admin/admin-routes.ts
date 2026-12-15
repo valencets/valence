@@ -37,7 +37,9 @@ import { createRateLimiter } from '../auth/rate-limit.js'
 import { generateConditionalSchema, generateConditionalPartialSchema } from '../validation/zod-generator.js'
 import { setFlashCookie, readFlash, clearFlashCookie } from './flash.js'
 import { decodeAdminForm, toFormSnapshot } from './form-body.js'
-import type { AdminFormData } from './form-body.js'
+import type { AdminFormData, AdminFormValue } from './form-body.js'
+import { resolvePublishAt, publishAtFromAdminInput } from '../api/publish-at.js'
+import type { PublishAtError, ScheduleIntent } from '../api/publish-at.js'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { generateNonce, setSecurityHeaders, CSP_NONCE_PLACEHOLDER } from '@valencets/core/server'
@@ -113,6 +115,29 @@ interface FormSnapshot {
 function stripUndefined (data: DocumentData): DocumentData {
   const entries = Object.entries(data).filter((pair): pair is [string, Exclude<DocumentData[string], undefined>] => pair[1] !== undefined)
   return Object.fromEntries(entries) as DocumentData
+}
+
+// The form posts publish_at as a zone-less datetime-local value, read as UTC.
+function resolveAdminPublishAt (col: CollectionConfig, intent: ScheduleIntent, raw: AdminFormValue | undefined): Result<string | null | undefined, PublishAtError> {
+  const value = typeof raw === 'string' ? publishAtFromAdminInput(raw) : raw
+  return resolvePublishAt({ drafts: col.versions?.drafts === true, intent, value })
+}
+
+function withSchedule (data: DocumentData, publishAt: string | null | undefined): DocumentData {
+  return publishAt === undefined ? data : { ...data, publish_at: publishAt }
+}
+
+interface ScheduledWrite {
+  readonly data: DocumentData
+  readonly draft: true | undefined
+}
+
+// An edit that sets a schedule saves a draft, as PATCH ?draft=true does over REST.
+function scheduledWrite (col: CollectionConfig, publish: boolean, raw: AdminFormValue | undefined, data: DocumentData): Result<ScheduledWrite, PublishAtError> {
+  return resolveAdminPublishAt(col, publish ? 'publish' : 'draft', raw).map((publishAt) => ({
+    data: withSchedule(data, publishAt),
+    draft: typeof publishAt === 'string' ? true : undefined
+  }))
 }
 
 function renderErrorPage (
@@ -588,8 +613,9 @@ export function createAdminRoutes (
           sendHtml(res, html, 403)
           return
         }
+        const { publish_at: rawPublishAt, ...fields } = data
         const zodSchema = generateConditionalSchema(col.fields, toFormSnapshot(data))
-        const validation = zodSchema.safeParse(data)
+        const validation = zodSchema.safeParse(fields)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken(req)
@@ -598,7 +624,15 @@ export function createAdminRoutes (
           return
         }
         const isDraft = String(_action ?? 'publish') === 'draft'
-        const result = await api.create({ collection: col.slug, data: stripUndefined(validation.data as DocumentData), draft: isDraft, locale })
+        const schedule = resolveAdminPublishAt(col, isDraft ? 'draft' : 'publish', rawPublishAt)
+        if (schedule.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${schedule.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const createData = withSchedule(stripUndefined(validation.data as DocumentData), schedule.value)
+        const result = await api.create({ collection: col.slug, data: createData, draft: isDraft, locale })
         result.match(
           () => {
             setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} created successfully` })
@@ -745,6 +779,7 @@ export function createAdminRoutes (
       })
     })
 
+    const editTitle = `Edit ${col.labels?.singular ?? col.slug}`
     routes.set(`/admin/${col.slug}/:id/edit`, {
       GET: wrap(async (req, res, ctx) => {
         const id = ctx.id ?? ''
@@ -776,7 +811,7 @@ export function createAdminRoutes (
         const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...await storedStatus(col, id) }, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...await storedStatus(col, id) }, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
           closeIfTooLarge(res, bodyResult.error)
           sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
@@ -786,24 +821,32 @@ export function createAdminRoutes (
         const { _csrf, _action, ...data } = formData
         if (!submittedToken || !validateCsrf(submittedToken, req)) {
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
         }
+        const { publish_at: rawPublishAt, ...fields } = data
         const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(data))
-        const validation = zodSchema.safeParse(data)
+        const validation = zodSchema.safeParse(fields)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
         const shouldPublish = String(_action ?? '') === 'publish'
-        const result = await api.update({ collection: col.slug, id, data: stripUndefined(validation.data as DocumentData), publish: shouldPublish || undefined, locale })
+        const write = scheduledWrite(col, shouldPublish, rawPublishAt, stripUndefined(validation.data as DocumentData))
+        if (write.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${write.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const result = await api.update({ collection: col.slug, id, data: write.value.data, publish: shouldPublish || undefined, draft: write.value.draft, locale })
         if (result.isErr()) {
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
@@ -883,7 +926,8 @@ export function createAdminRoutes (
             res.end(JSON.stringify({ success: false, error: 'Autosave is off for published documents; submit the form to keep your changes' }))
             return
           }
-          const { _csrf, ...data } = formData
+          // Autosave saves content only; the schedule changes through Save Draft and its checks.
+          const { _csrf, publish_at: _publishAt, ...data } = formData
           const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(data))
           const validation = zodSchema.safeParse(data)
           const saveData = validation.success

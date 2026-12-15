@@ -15,6 +15,8 @@ import { isAuthEnabled, getAuthFields } from '../auth/auth-config.js'
 import { parseCookie } from '../auth/cookie.js'
 import { validateSession } from '../auth/session.js'
 import { resolveAccess } from '../access/access-resolver.js'
+import { resolvePublishAt } from './publish-at.js'
+import type { ScheduleIntent } from './publish-at.js'
 
 export type RestRouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: Record<string, string>) => Promise<void>
 
@@ -73,6 +75,41 @@ function getAllowedFields (col: CollectionConfig): Set<string> {
   const allowed = new Set<string>(names)
   for (const sys of SYSTEM_COLUMNS) allowed.add(sys)
   return allowed
+}
+
+interface SplitBody {
+  readonly body: unknown
+  readonly publishAt: unknown
+}
+
+// publish_at is a system column, not a field: the field validators would strip it
+// (or reject it on strict auth schemas), so it is taken out and checked on its own.
+function splitPublishAt (parsed: DocumentData): SplitBody {
+  // JSON.parse can return null, an array or a scalar despite the type; the validators reject those.
+  const isPlainObject = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+  if (!isPlainObject || !('publish_at' in parsed)) {
+    return { body: parsed, publishAt: undefined }
+  }
+  const { publish_at: publishAt, ...body } = parsed
+  return { body, publishAt }
+}
+
+function withPublishAt (data: DocumentData, publishAt: string | null | undefined): DocumentData {
+  return publishAt === undefined ? data : { ...data, publish_at: publishAt }
+}
+
+function scheduleOrReject (
+  drafts: boolean,
+  intent: ScheduleIntent,
+  value: unknown,
+  res: ServerResponse
+): { ok: true, value: string | null | undefined } | { ok: false } {
+  const result = resolvePublishAt({ drafts, intent, value })
+  if (result.isErr()) {
+    sendErrorJson(res, result.error.message, 400)
+    return { ok: false }
+  }
+  return { ok: true, value: result.value }
 }
 
 function parseUrlParams (url: string): URLSearchParams {
@@ -298,14 +335,17 @@ export function createRestRoutes (
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
         const urlParams = parseUrlParams(url)
         const isDraft = urlParams.get('draft') === 'true'
+        const split = splitPublishAt(parseResult.value)
+        const schedule = scheduleOrReject(isVersioned, isDraft ? 'draft' : 'publish', split.publishAt, res)
+        if (!schedule.ok) return
         const schema = isDraft && safeDraftSchema !== undefined ? safeDraftSchema : safeZodSchema
-        const validation = schema.safeParse(parseResult.value)
+        const validation = schema.safeParse(split.body)
         if (!validation.success) {
           const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
           sendErrorJson(res, `Validation failed: ${issues}`, 400)
           return
         }
-        const result = await api.create({ collection: slug, data: validation.data as DocumentData, draft: isDraft, locale })
+        const result = await api.create({ collection: slug, data: withPublishAt(validation.data as DocumentData, schedule.value), draft: isDraft, locale })
         result.match(
           (doc) => sendApiJson(res, doc as DocumentData, 201),
           (err) => sendErrorJson(res, err.message, 400)
@@ -351,19 +391,23 @@ export function createRestRoutes (
         if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
         const parseResult = await safeJsonParse(bodyResult.value)
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
-        const validation = safePatchSchema.safeParse(parseResult.value)
+        const urlParams = parseUrlParams(url)
+        const isDraft = urlParams.get('draft') === 'true'
+        const isPublish = urlParams.get('publish') === 'true'
+        const intent: ScheduleIntent = isPublish ? 'publish' : isDraft ? 'draft' : 'keep'
+        const split = splitPublishAt(parseResult.value)
+        const schedule = scheduleOrReject(isVersioned, intent, split.publishAt, res)
+        if (!schedule.ok) return
+        const validation = safePatchSchema.safeParse(split.body)
         if (!validation.success) {
           const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
           sendErrorJson(res, `Validation failed: ${issues}`, 400)
           return
         }
-        const urlParams = parseUrlParams(url)
-        const isDraft = urlParams.get('draft') === 'true'
-        const isPublish = urlParams.get('publish') === 'true'
         const result = await api.update({
           collection: slug,
           id,
-          data: validation.data as DocumentData,
+          data: withPublishAt(validation.data as DocumentData, schedule.value),
           draft: isDraft,
           publish: isPublish,
           locale

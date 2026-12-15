@@ -6,6 +6,7 @@ import { renderFieldInput } from './field-renderers.js'
 import type { RelationContext } from './field-renderers.js'
 import { escapeHtml } from './escape.js'
 import { toFormValue } from './form-body.js'
+import { toPublishAtInputValue } from '../api/publish-at.js'
 import { flattenFields, hasLocalizedFields } from '../schema/field-utils.js'
 
 // JSONB columns (array, blocks, multiselect, group, json) come back as arrays and objects.
@@ -16,10 +17,19 @@ interface DocRow {
   readonly [key: string]: DocValue
 }
 
-function renderStatusBadge (status: string | null): string {
+function renderStatusBadge (status: string | null, publishAt: string): string {
   if (status === null) return ''
-  const label = status === 'published' ? 'Published' : 'Draft'
+  const scheduled = status !== 'published' && publishAt !== ''
+    ? ` · Scheduled for ${escapeHtml(publishAt.replace('T', ' '))} UTC`
+    : ''
+  const label = status === 'published' ? 'Published' : `Draft${scheduled}`
   return `<span class="status-badge status-${escapeHtml(status)}">${label}</span>`
+}
+
+// datetime-local has no zone, so the label says UTC and the server reads it as
+// UTC: the same time for every editor, whatever their browser's zone.
+function renderPublishAtInput (value: string): string {
+  return `<label class="form-field publish-at-field"><span>Publish at (UTC)</span><input class="form-input" type="datetime-local" name="publish_at" value="${escapeHtml(value)}"><small>Save Draft with a time and the draft is published then. Clear it to publish by hand.</small></label>`
 }
 
 function renderActionButtons (isVersioned: boolean, isNew: boolean): string {
@@ -204,6 +214,20 @@ function renderGhostLayout (
 </div>`
 }
 
+interface ScheduleParts {
+  readonly statusBadge: string
+  readonly publishAtInput: string
+}
+
+function renderScheduleParts (isVersioned: boolean, doc: DocRow | null, status: string | null): ScheduleParts {
+  const publishAtValue = isVersioned && doc ? toPublishAtInputValue(doc.publish_at) : ''
+  return {
+    statusBadge: renderStatusBadge(status, publishAtValue),
+    // A published document has nothing to schedule; unpublish it first.
+    publishAtInput: isVersioned && status !== 'published' ? renderPublishAtInput(publishAtValue) : ''
+  }
+}
+
 // --- Shared build helpers ---
 
 interface EditViewParts {
@@ -255,7 +279,7 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
   const historyLink = !isNew && doc ? `<a href="/admin/${slug}/${id}/history" class="action-link">View history</a>` : ''
   const deleteSection = !isNew && doc ? renderDangerZone(col, doc, csrfField, nonce, isVersioned, status) : ''
   const htmxAttrs = buildHtmxFormAttrs(hasConditionalFields, slug, id, isNew)
-  const statusBadge = renderStatusBadge(status)
+  const { statusBadge, publishAtInput } = renderScheduleParts(isVersioned, doc, status)
   const actionButtons = renderActionButtons(isVersioned, isNew)
   // A draft and its published document share one row, so autosaving a
   // published document would publish every keystroke. Save or Publish only.
@@ -268,6 +292,7 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
       ${csrfField}
       ${autosaveIndicator}
       ${fieldContainer}
+      ${publishAtInput}
       ${actionButtons}
     </form>${historySection}${deleteSection}`
   return { formSection, formData }

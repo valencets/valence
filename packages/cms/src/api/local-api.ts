@@ -372,7 +372,9 @@ export function createLocalApi (
       const data = isVersioned && args.draft
         ? { ...args.data, _status: StatusCode.DRAFT }
         : isVersioned
-          ? { ...args.data, _status: StatusCode.PUBLISHED }
+          // Published at once: a schedule has nothing left to do, and kept it
+          // would republish the document after a later unpublish.
+          ? { ...args.data, _status: StatusCode.PUBLISHED, publish_at: null }
           : args.data
 
       const fields = col.value.fields
@@ -413,7 +415,8 @@ export function createLocalApi (
 
       let data = args.data
       if (isVersioned && args.publish) {
-        data = { ...data, _status: StatusCode.PUBLISHED }
+        // Publishing by hand cancels any pending schedule.
+        data = { ...data, _status: StatusCode.PUBLISHED, publish_at: null }
       } else if (isVersioned && args.draft) {
         data = { ...data, _status: StatusCode.DRAFT }
       }
@@ -554,7 +557,9 @@ export function createLocalApi (
       const col = collections.get(args.collection)
       if (col.isErr()) return errAsync(col.error)
 
-      const unpublishData: DocumentData = { _status: StatusCode.DRAFT }
+      // An unpublished document waits to be published by hand; a stale schedule
+      // (possibly in the past) would put it straight back on the next tick.
+      const unpublishData: DocumentData = { _status: StatusCode.DRAFT, publish_at: null }
 
       return ResultAsync.fromPromise(
         pool.sql.begin(async (tx) => {
