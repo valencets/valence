@@ -197,6 +197,16 @@ export function createAdminRoutes (
     return csrf.issueLogin()
   }
 
+  // The edit form never posts `_status`, so an error page rebuilt from the
+  // submitted form alone showed every document as a draft. Read the stored
+  // status instead; never trust one from the request.
+  async function storedStatus (col: CollectionConfig, id: string): Promise<FormSnapshot> {
+    if (col.versions?.drafts !== true) return {}
+    const found = await api.findByID({ collection: col.slug, id, includeDrafts: true })
+    const status = found.match((row) => row?._status, () => undefined)
+    return typeof status === 'string' ? { _status: status } : {}
+  }
+
   async function buildRelationContext (col: CollectionConfig): Promise<RelationContext> {
     const context: Record<string, Array<{ id: string; label: string }>> = {}
     for (const f of col.fields) {
@@ -766,7 +776,7 @@ export function createAdminRoutes (
         const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id }, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...await storedStatus(col, id) }, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
           closeIfTooLarge(res, bodyResult.error)
           sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
@@ -776,7 +786,7 @@ export function createAdminRoutes (
         const { _csrf, _action, ...data } = formData
         if (!submittedToken || !validateCsrf(submittedToken, req)) {
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
         }
@@ -785,7 +795,7 @@ export function createAdminRoutes (
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
@@ -793,7 +803,7 @@ export function createAdminRoutes (
         const result = await api.update({ collection: col.slug, id, data: stripUndefined(validation.data as DocumentData), publish: shouldPublish || undefined, locale })
         if (result.isErr()) {
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
