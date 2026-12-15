@@ -3,7 +3,7 @@ import { ResultAsync, fromThrowable } from '@valencets/resultkit'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import type { DbConfig } from '@valencets/db'
-import type { CollectionConfig } from '@valencets/cms'
+import type { CollectionConfig, LocalizationConfig } from '@valencets/cms'
 import type { OnServerContext, RouteConfig } from './define-config.js'
 import { log } from './cli-utils.js'
 
@@ -31,6 +31,7 @@ export interface UserConfig {
   readonly admin?: {
     readonly requireAuth?: boolean | undefined
   } | undefined
+  readonly localization?: LocalizationConfig | undefined
   readonly telemetry?: {
     readonly enabled: boolean
     readonly endpoint: string
@@ -126,6 +127,7 @@ export async function loadUserConfig (): Promise<UserConfig | null> {
         collections: result.value?.collections ?? [],
         server: { maxBodyBytes: result.value?.server?.maxBodyBytes },
         admin: result.value?.admin,
+        localization: result.value?.localization,
         telemetry: result.value?.telemetry,
         // onServer, routes, and stores contain functions and can only be
         // preserved via direct import — serialisation through the tsx subprocess would lose them.
@@ -156,6 +158,7 @@ async function loadViaSubprocess (configPath: string): Promise<UserConfig | null
     '      })),',
     '      server: { maxBodyBytes: r.value.server?.maxBodyBytes },',
     '      admin: r.value.admin,',
+    '      localization: r.value.localization,',
     '      telemetry: r.value.telemetry',
     '    }));',
     '  }',
@@ -184,11 +187,11 @@ async function loadViaSubprocess (configPath: string): Promise<UserConfig | null
 
   const parseResult = safeJsonParseConfig(output)
   if (parseResult.isErr() || parseResult.value === null) return null
-  const parsed = parseResult.value as { collections: import('@valencets/cms').CollectionConfig[]; server?: UserConfig['server']; admin?: UserConfig['admin']; telemetry?: UserConfig['telemetry'] }
+  const parsed = parseResult.value as { collections: import('@valencets/cms').CollectionConfig[]; server?: UserConfig['server']; admin?: UserConfig['admin']; localization?: UserConfig['localization']; telemetry?: UserConfig['telemetry'] }
 
   // Re-hydrate through collection() to get proper CollectionConfig objects.
   // onServer and routes cannot be recovered from the subprocess — functions are not serialisable.
   const { collection: col } = await import('@valencets/cms')
   const collections = parsed.collections.map((c) => col(c))
-  return { collections, server: { maxBodyBytes: parsed.server?.maxBodyBytes }, admin: parsed.admin, telemetry: parsed.telemetry }
+  return { collections, server: { maxBodyBytes: parsed.server?.maxBodyBytes }, admin: parsed.admin, localization: parsed.localization, telemetry: parsed.telemetry }
 }

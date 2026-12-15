@@ -11,6 +11,7 @@ import type { DbPool } from '@valencets/db';
 import { field } from '@valencets/cms';
 import { global as global_2 } from '@valencets/cms';
 import type { IncomingMessage } from 'node:http';
+import type { LocalizationConfig } from '@valencets/cms';
 import type { Result } from '@valencets/resultkit';
 import { ResultAsync } from '@valencets/resultkit';
 import type { Server } from 'node:http';
@@ -224,6 +225,8 @@ export interface ResolvedValenceConfig {
     // (undocumented)
     readonly graphql?: boolean | undefined;
     // (undocumented)
+    readonly localization?: LocalizationConfig | undefined;
+    // (undocumented)
     readonly media?: {
         readonly uploadDir: string;
         readonly maxUploadBytes: number;
@@ -330,6 +333,7 @@ export interface ValenceConfig {
     };
     // (undocumented)
     readonly graphql?: boolean | undefined;
+    readonly localization?: LocalizationConfig | undefined;
     // (undocumented)
     readonly media?: {
         readonly uploadDir: string;

@@ -3,7 +3,7 @@ import type { Result } from '@valencets/resultkit'
 import { z } from 'zod'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { DbPool } from '@valencets/db'
-import type { CmsInstance, CollectionConfig } from '@valencets/cms'
+import type { CmsInstance, CollectionConfig, LocalizationConfig } from '@valencets/cms'
 import { validateCollections } from './validate-collections.js'
 import { DEFAULT_ACTION_MAX_BODY_BYTES } from './action.js'
 import type { StoreInput, StoreState } from '@valencets/store'
@@ -102,6 +102,10 @@ export interface ValenceConfig {
     readonly maxBodyBytes?: number | undefined
   }
   readonly collections: ReadonlyArray<CollectionConfig>
+  /** Per-locale content for fields marked `localized: true`: the admin gets a
+   *  locale picker, REST takes `?locale=`, and each such column holds a
+   *  JSONB object with one key per locale. */
+  readonly localization?: LocalizationConfig | undefined
   readonly telemetry?: {
     readonly enabled: boolean
     readonly endpoint: string
@@ -150,6 +154,7 @@ export interface ResolvedValenceConfig {
     readonly maxBodyBytes: number
   }
   readonly collections: ReadonlyArray<CollectionConfig>
+  readonly localization?: LocalizationConfig | undefined
   readonly telemetry?: {
     readonly enabled: boolean
     readonly endpoint: string
@@ -208,6 +213,27 @@ const dbSchema = z.object({
   }
 })
 
+// Locale codes end up as JSON keys and in generated SQL, so only plain
+// language tags (en, pt-BR, zh-Hant) are accepted.
+const LOCALE_CODE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/
+
+const localizationSchema = z.object({
+  defaultLocale: z.string().min(1),
+  locales: z.array(z.object({
+    code: z.string().regex(LOCALE_CODE, 'must be a language tag like en or pt-BR'),
+    label: z.string().min(1)
+  })),
+  fallback: z.boolean().optional()
+}).superRefine((loc, ctx) => {
+  if (loc.locales.length === 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['locales'], message: 'localization.locales must contain at least one locale' })
+    return
+  }
+  if (!loc.locales.some((l) => l.code === loc.defaultLocale)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['defaultLocale'], message: `defaultLocale "${loc.defaultLocale}" must be one of the locales` })
+  }
+})
+
 const configSchema = z.object({
   db: dbSchema,
   server: z.object({
@@ -216,6 +242,7 @@ const configSchema = z.object({
     maxBodyBytes: z.number().int().min(1).optional()
   }),
   collections: z.array(collectionSchema),
+  localization: localizationSchema.optional(),
   telemetry: z.object({
     enabled: z.boolean(),
     endpoint: z.string().min(1),
@@ -286,6 +313,7 @@ export function defineConfig (config: ValenceConfig): Result<ResolvedValenceConf
       maxBodyBytes: data.server.maxBodyBytes ?? DEFAULT_ACTION_MAX_BODY_BYTES
     },
     collections: config.collections,
+    localization: data.localization,
     telemetry: data.telemetry
       ? {
           enabled: data.telemetry.enabled,

@@ -579,7 +579,8 @@ async function runDev (): Promise<void> {
     collections: userConfig,
     telemetryPool: telemetryEnabled ? pool : undefined,
     telemetrySiteId: loadedConfig.telemetry?.siteId,
-    requireAuth: loadedConfig.admin?.requireAuth
+    requireAuth: loadedConfig.admin?.requireAuth,
+    localization: loadedConfig.localization
   })
 
   if (cmsResult.isErr()) {
@@ -949,7 +950,8 @@ export async function runStart (): Promise<void> {
     collections: userConfig,
     telemetryPool: telemetryEnabled ? pool : undefined,
     telemetrySiteId: loadedConfig.telemetry?.siteId,
-    requireAuth: loadedConfig.admin?.requireAuth
+    requireAuth: loadedConfig.admin?.requireAuth,
+    localization: loadedConfig.localization
   })
 
   if (cmsResult.isErr()) {
