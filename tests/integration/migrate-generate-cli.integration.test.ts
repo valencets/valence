@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -207,5 +207,56 @@ describe.skipIf(!isTestPostgresRunning())('valence migrate:generate with localiz
     expect(esOne.title).toBe('Hola')
     expect(esOne.summary).toBe('First page')
     expect((await one('fr')).status).toBe(400)
+  }, 60_000)
+})
+
+// A fresh `valence init` project must already match its own config, so the
+// first migrate:generate a user runs shows only their own changes.
+describe.skipIf(!isTestPostgresRunning())('valence migrate:generate on a fresh init', () => {
+  const NAME = 'valence_init_gen'
+  let parent = ''
+
+  async function dropDatabases (): Promise<void> {
+    const admin = createAdminSql()
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${NAME} WITH (FORCE)`)
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${NAME}_dev WITH (FORCE)`)
+    await admin.end()
+  }
+
+  beforeAll(async () => {
+    await dropDatabases()
+    parent = mkdtempSync(join(tmpdir(), 'valence-init-gen-'))
+  })
+
+  afterAll(async () => {
+    await dropDatabases()
+    if (parent !== '') rmSync(parent, { recursive: true, force: true })
+  })
+
+  it('finds nothing to generate', async () => {
+    // Project name, database, host, port, user, password, server port,
+    // framework, then create the databases, migrate and seed.
+    const answers = [NAME, NAME, db.host, String(db.port), db.username, db.password, '3000', '1', 'y', 'y', 'y', 'n', 'n'].join('\n') + '\n'
+    const init = spawnSync(process.execPath, [BIN, 'init', NAME, '--no-install', '--no-git'], {
+      cwd: parent, input: answers, encoding: 'utf-8', timeout: 120_000, env: { PATH: process.env.PATH, HOME: process.env.HOME }
+    })
+    expect(init.status, `${init.stdout}${init.stderr}`).toBe(0)
+    const dir = join(parent, NAME)
+    // --no-install: point the project's @valencets/valence at this checkout.
+    mkdirSync(join(dir, 'node_modules', '@valencets'), { recursive: true })
+    symlinkSync(join(ROOT, 'packages/valence'), join(dir, 'node_modules', '@valencets', 'valence'))
+
+    const r = spawnSync(process.execPath, [BIN, 'migrate:generate'], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME }, encoding: 'utf-8', timeout: 60_000 })
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    expect(`${r.stdout}`).toContain('no migration written')
+    expect(readdirSync(join(dir, 'migrations'))).toEqual(['001-init.sql'])
+  }, 180_000)
+
+  it('the scaffolded posts can be searched', async () => {
+    const sql = postgres({ host: db.host, port: db.port, database: `${NAME}_dev`, username: db.username, password: db.password, max: 1 })
+    const rows = await sql<Array<{ title: string }>>`
+      SELECT title FROM posts WHERE search_vector @@ plainto_tsquery('english', 'welcome')`
+    await sql.end()
+    expect(rows.map(r => r.title)).toEqual(['Welcome to Valence'])
   }, 60_000)
 })
