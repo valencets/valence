@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { test, expect } from '@playwright/test'
 import { DashboardPage } from '../pages/dashboard.page.js'
 
@@ -13,9 +14,9 @@ test.describe('Visual: Dashboard', () => {
       mask: [
         page.locator('.stat-count')
       ],
-      // Which documents are newest, and how many rows each collection shows, depends on
-      // the order other specs ran in, so the Recent Activity rows are left out entirely
-      style: 'table tbody { display: none; }'
+      // toHaveScreenshot has no `style` option (Playwright ignores unknown keys), so the
+      // Recent Activity rows are hidden through a stylesheet; see the file for why
+      stylePath: fileURLToPath(new URL('./hide-recent-activity.css', import.meta.url))
     })
   })
 })
