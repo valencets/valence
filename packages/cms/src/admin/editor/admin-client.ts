@@ -5,14 +5,16 @@ import { initBlocksFields } from './blocks-client.js'
 import { initMediaUploads } from './media-upload-client.js'
 import { initListControls } from './list-controls-client.js'
 import { initArrayFields } from './array-field-client.js'
+import { loadUiComponents } from './ui-loader-client.js'
 
 // Kinetic Monolith: set dark theme + overrides BEFORE registering components
 // so elements adopt the correct sheet on first connect
 themeManager.setTheme(ThemeMode.Dark)
 themeManager.applyOverrides(createTokenSheet(overrideCss))
 
-// Lazy-load component registration — FOUC CSS hides :not(:defined) until upgrade
-ResultAsync.fromPromise(import('@valencets/ui').then(({ registerAll }) => registerAll()), () => undefined)
+// Lazy-load component registration — FOUC CSS hides :not(:defined) until upgrade,
+// so a failure is logged and shown instead of leaving blank forms
+loadUiComponents(() => import('@valencets/ui'), document)
 
 // Lazy-load Tiptap only when richtext editors exist on the page
 async function loadAndInitEditors (): Promise<void> {
