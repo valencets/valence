@@ -1388,8 +1388,15 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
     return true
   }
 
+  // One pool for the whole run, closed on every path: an open pool keeps
+  // idle connections, and with them the CLI process, alive.
   const pool = createPool(config)
+  const migrated = await migrateWithPool(pool, projectDir, migrationsDir)
+  await closePool(pool)
+  return migrated
+}
 
+async function migrateWithPool (pool: DbPool, projectDir: string, migrationsDir: string): Promise<boolean> {
   // Run telemetry package migrations first (if telemetry is enabled)
   const telemetryMigrationsDir = join(projectDir, 'node_modules', '@valencets', 'telemetry', 'migrations')
   if (existsSync(telemetryMigrationsDir)) {
@@ -1416,15 +1423,13 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
 
   const result = await runMigrations(pool, migrations)
   if (result.isErr()) {
-    await closePool(pool)
     log(`Migration error: ${result.error.message}`)
     return false
   }
 
-  // The check needs the pool, so it runs before closePool: a closed pool
-  // rejects every query and the warnings were lost.
+  // Runs before the caller closes the pool: a closed pool rejects every
+  // query, and these warnings used to be lost that way.
   await warnAboutColumnNames(pool)
-  await closePool(pool)
   log(`Applied ${result.value} migration(s).`)
   return true
 }
