@@ -65,9 +65,11 @@ posts follow `server.maxBodyBytes` (default 1 MB) and get 413 above it.
 
 **@valencets/valence: new required members on context and config types.** `LoaderContext`,
 `ActionContext` and `OnServerContext` gained `readStoreState`, and
-`ResolvedValenceConfig['server']` gained `maxBodyBytes`. Apps that only receive these objects
-need no change. Code that builds them by hand (test doubles, custom servers) must add the
-members, for example `readStoreState: async () => null` and `maxBodyBytes: 1_048_576`.
+`ResolvedValenceConfig['server']` gained `maxBodyBytes`, and `ResolvedValenceConfig` gained
+`scheduledPublish`. Apps that only receive these objects need no change. Code that builds them by
+hand (test doubles, custom servers) must add the members, for example
+`readStoreState: async () => null`, `maxBodyBytes: 1_048_576` and
+`scheduledPublish: { enabled: true, intervalMs: 60_000 }`.
 
 **@valencets/valence: `valence start` defaults to `NODE_ENV=production`.** It used to run with
 whatever `NODE_ENV` was set, and with none set it read `DB_NAME_DEV` (or `<DB_NAME>_dev`). It now
@@ -84,6 +86,11 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 
 ### Fixes and additions
 
+- valence: `valence dev` and `valence start` publish drafts whose `publish_at` has passed. The
+  cms publish scheduler existed but nothing started it, so the date was stored and ignored. It runs
+  when a collection has `versions: { drafts: true }`, checks every 60 s, and stops on shutdown;
+  `scheduledPublish: { enabled: false }` in `valence.config.ts` turns it off and `intervalMs` sets
+  the interval.
 - cms: the admin list and array controls work under the admin CSP (#388): the status filter
   queries `_status` and stays marked, filters on names that are not columns are ignored instead
   of emptying the list, `?view=grid` shows the grid on upload collections, select filters and the
