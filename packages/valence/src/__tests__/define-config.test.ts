@@ -384,3 +384,20 @@ describe('defineConfig stores', () => {
     expect(result.isOk()).toBe(true)
   })
 })
+
+describe('defineConfig scheduledPublish', () => {
+  it('is on by default and checks every minute', () => {
+    const resolved = defineConfig(minimalConfig).unwrap()
+    expect(resolved.scheduledPublish).toEqual({ enabled: true, intervalMs: 60_000 })
+  })
+
+  it('keeps an opt-out and a configured interval', () => {
+    const resolved = defineConfig({ ...minimalConfig, scheduledPublish: { enabled: false, intervalMs: 5_000 } }).unwrap()
+    expect(resolved.scheduledPublish).toEqual({ enabled: false, intervalMs: 5_000 })
+  })
+
+  it('returns Err for an interval below one second', () => {
+    const result = defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: 10 } })
+    expect(result.isErr()).toBe(true)
+  })
+})
