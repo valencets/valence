@@ -150,15 +150,26 @@ export function createAdminRoutes (
     }
   }
 
-  function validateCsrf (submitted: string): boolean {
+  function findCsrfToken (submitted: string): string | null {
     evictExpiredTokens()
     for (const [stored] of csrfTokens) {
-      if (validateCsrfToken(submitted, stored)) {
-        csrfTokens.delete(stored)
-        return true
-      }
+      if (validateCsrfToken(submitted, stored)) return stored
     }
-    return false
+    return null
+  }
+
+  function validateCsrf (submitted: string): boolean {
+    const stored = findCsrfToken(submitted)
+    if (stored === null) return false
+    csrfTokens.delete(stored)
+    return true
+  }
+
+  // Autosave posts the edit form's own token every few seconds; using it up would make the
+  // editor's Save Draft or Publish answer 403. It still expires with the TTL and is used up
+  // by the form submit.
+  function checkCsrfKeep (submitted: string): boolean {
+    return findCsrfToken(submitted) !== null
   }
 
   function freshCsrfToken (): string {
@@ -815,7 +826,7 @@ export function createAdminRoutes (
           }
           const formData = bodyResult.value
           const submittedToken = String(formData._csrf ?? '')
-          if (!submittedToken || !validateCsrf(submittedToken)) {
+          if (!submittedToken || !checkCsrfKeep(submittedToken)) {
             res.writeHead(403)
             res.end(JSON.stringify({ success: false, error: 'Invalid CSRF token' }))
             return
