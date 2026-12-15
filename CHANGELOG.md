@@ -127,6 +127,16 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 - cms: the admin saves array, blocks, multiselect and group fields (#389); block inputs no
   longer overwrite collection fields; bulk actions read every checked id; the unpublish route is
   registered; the query builder accepts fields nested in layout fields.
+- cms: logout (`POST /api/users/logout`, `POST /admin/logout`) answers 500 and keeps the
+  session cookie when the session row cannot be ended, so the client can retry; it used to say
+  "Logged out" while the session id stayed valid. API login answers 500 when it cannot end the
+  user's older sessions, instead of issuing a new one beside them.
+- cms: saving a document in the admin waits for its revision; when the revision cannot be
+  written the document is still saved and the toast says the history has a gap.
+- core: a link click whose client-side navigation fails (error status, a response without the
+  fragment header, no container to swap into) loads the page in full instead of doing nothing;
+  a failed back/forward navigation reloads the page. A navigation aborted by a newer one does
+  neither.
 - core: `readBody` and the body-limit middleware settle and close the connection the same way.
 - reactive: signal cycles stop after a bounded number of passes; computeds are marked dirty
   before any effect runs.
@@ -136,7 +146,9 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   `server.maxBodyBytes` sets the action form post cap; `valence init` creates databases over SQL,
   seeds every database it migrates, mints `CMS_SECRET` with `crypto.randomBytes` and builds
   cleanly; `--help` works per command; `user:create` takes piped answers and hides the password;
-  `valence migrate` names the database it targets.
+  `valence migrate` names the database it targets, runs its column naming check while the pool
+  is still open (it ran on a closed pool and never warned), and closes the pool when there is
+  nothing to migrate.
 - valence: `localization` in `valence.config.ts`. It was dropped without a word, so a valence app
   could not turn on the localized admin and API. `defineConfig` now validates it (at least one
   locale, `defaultLocale` among them, language-tag codes) and `valence dev` and `valence start`
