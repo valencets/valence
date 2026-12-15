@@ -1396,18 +1396,28 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
   return migrated
 }
 
-async function migrateWithPool (pool: DbPool, projectDir: string, migrationsDir: string): Promise<boolean> {
-  // Run telemetry package migrations first (if telemetry is enabled)
+// Telemetry package migrations run first. A failure here is reported but not
+// fatal: the package ships with every app, telemetry is opt-in, and the app's
+// own migrations should still run.
+async function runTelemetryMigrations (pool: DbPool, projectDir: string): Promise<void> {
   const telemetryMigrationsDir = join(projectDir, 'node_modules', '@valencets', 'telemetry', 'migrations')
-  if (existsSync(telemetryMigrationsDir)) {
-    const telLoadResult = await loadMigrations(telemetryMigrationsDir)
-    if (telLoadResult.isOk() && telLoadResult.value.length > 0) {
-      const telResult = await runMigrations(pool, telLoadResult.value)
-      if (telResult.isOk() && telResult.value > 0) {
-        log(`Applied ${telResult.value} telemetry migration(s).`)
-      }
-    }
+  if (!existsSync(telemetryMigrationsDir)) return
+  const telLoadResult = await loadMigrations(telemetryMigrationsDir)
+  if (telLoadResult.isErr()) {
+    console.error(`  Telemetry migrations could not be loaded: ${telLoadResult.error.message}`)
+    return
   }
+  if (telLoadResult.value.length === 0) return
+  const telResult = await runMigrations(pool, telLoadResult.value)
+  if (telResult.isErr()) {
+    console.error(`  Telemetry migration error: ${telResult.error.message}`)
+    return
+  }
+  if (telResult.value > 0) log(`Applied ${telResult.value} telemetry migration(s).`)
+}
+
+async function migrateWithPool (pool: DbPool, projectDir: string, migrationsDir: string): Promise<boolean> {
+  await runTelemetryMigrations(pool, projectDir)
 
   const loadResult = await loadMigrations(migrationsDir)
   if (loadResult.isErr()) {
