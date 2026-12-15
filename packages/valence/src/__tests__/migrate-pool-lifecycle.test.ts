@@ -66,4 +66,19 @@ describe('valence migrate pool lifecycle', () => {
     await run(['migrate'])
     expect(lines.join('\n')).toContain('Table "posts" has "createdAt"')
   })
+
+  // An open pool keeps idle connections, and with them the CLI process, alive.
+  it('closes the pool when there are no migrations to run', async () => {
+    await run(['migrate'])
+    expect(pools.length).toBe(1)
+    expect(pools.every(p => p.closed)).toBe(true)
+  })
+
+  it('closes the pool when the migrations cannot be loaded', async () => {
+    loadFails.value = true
+    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as (code?: number) => never)
+    await run(['migrate'])
+    expect(lines.join('\n')).toContain('cannot read migrations')
+    expect(pools.every(p => p.closed)).toBe(true)
+  })
 })
