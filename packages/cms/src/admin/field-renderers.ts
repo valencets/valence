@@ -169,7 +169,8 @@ function renderMediaPreview (f: FieldConfig, value: string, uploadContext?: Uplo
 }
 
 function renderMediaUpload (f: FieldConfig, value: string, uploadContext?: UploadContext): string {
-  const req = f.required ? ' required' : ''
+  // The file input only feeds the hidden id; once there is an id, no new file is needed.
+  const req = f.required && value === '' ? ' required' : ''
   const preview = renderMediaPreview(f, value, uploadContext)
   const variantThumbs = uploadContext?.sizes
     ? renderVariantThumbnails(uploadContext.sizes)
