@@ -44,8 +44,9 @@ describe('link click when client-side navigation fails', () => {
     await vi.waitFor(() => { expect(assign).toHaveBeenCalledWith('/missing?x=1#top') })
   })
 
-  it('loads the page in full when the new page has no matching container', async () => {
-    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('<html><head><title>Other</title></head><body><div>Other layout</div></body></html>'))
+  it('loads the page in full when this page has no container to swap into', async () => {
+    document.querySelector('main')?.remove()
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('<html><head><title>Other</title></head><body><main>Other</main></body></html>'))
     handle = initRouter({}, fetchFn).unwrapOr(null)
     clickLink('/other-layout')
     await vi.waitFor(() => { expect(assign).toHaveBeenCalledWith('/other-layout') })
