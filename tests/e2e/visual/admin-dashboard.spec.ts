@@ -11,11 +11,11 @@ test.describe('Visual: Dashboard', () => {
     await page.evaluate(() => document.fonts.ready)
     await expect(page).toHaveScreenshot('dashboard-page.png', {
       mask: [
-        page.locator('.stat-count'),
-        // Which documents are newest depends on the order other specs ran in
-        page.locator('table tbody td:nth-child(2)'),
-        page.locator('table tbody td:nth-child(3)')
-      ]
+        page.locator('.stat-count')
+      ],
+      // Which documents are newest, and how many rows each collection shows, depends on
+      // the order other specs ran in, so the Recent Activity rows are left out entirely
+      style: 'table tbody { display: none; }'
     })
   })
 })

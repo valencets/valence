@@ -107,6 +107,17 @@ const TASK_SEEDS: ReadonlyArray<readonly [string, string, string, string]> = [
   ['Array task', 'medium', 'published', JSON.stringify([{ label: 'Plan', done: true }, { label: 'Build', done: false }])]
 ]
 
+// An upload collection for the list's grid view (#388). Rows are seeded without files: the
+// grid shows a file card for non-image types. 27 rows, so the list has a second page at 25.
+const filesCollection = collection({
+  slug: 'files',
+  upload: true,
+  timestamps: true,
+  fields: []
+})
+
+const FILE_SEED_COUNT = 27
+
 let app: TestApp | undefined
 
 // Same PG* defaults as the integration suite (the `pnpm db:up` Postgres on localhost:55432).
@@ -155,10 +166,19 @@ async function globalSetup (): Promise<() => Promise<void>> {
     )
   }
 
+  await pool.sql.unsafe(generateCreateTableSql(filesCollection))
+  for (let i = 1; i <= FILE_SEED_COUNT; i++) {
+    const name = `file-${String(i).padStart(2, '0')}.pdf`
+    await pool.sql.unsafe(
+      'INSERT INTO "files" ("filename", "mimeType", "filesize", "storedPath") VALUES ($1, $2, $3, $4)',
+      [name, 'application/pdf', 1024, name]
+    )
+  }
+
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, usersCollection, tasksCollection],
+    collections: [postsCollection, usersCollection, tasksCollection, filesCollection],
     secret: 'e2e-test-secret'
   })
 

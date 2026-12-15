@@ -123,3 +123,29 @@ test.describe('Admin array rows (#388)', () => {
     await expect(rows.nth(1).locator('input[type="checkbox"][name="steps[1][done]"]')).toBeChecked()
   })
 })
+
+test.describe('Admin grid view (#388)', () => {
+  test.use({ storageState: 'tests/e2e/.auth/user.json' })
+
+  // global-setup seeds 27 rows in the `files` upload collection, so the list has two pages
+  test('grid toggle shows the grid and paging keeps it', async ({ page }) => {
+    await page.goto('/admin/files')
+    await expect(page.locator('table tbody tr')).toHaveCount(25)
+    await page.locator('.view-toggle a', { hasText: 'Grid' }).click()
+
+    await expect(page).toHaveURL(/view=grid/)
+    await expect(page.locator('.view-toggle a.view-toggle-active')).toHaveText('Grid')
+    await expect(page.locator('.grid-view .grid-card')).toHaveCount(25)
+    await expect(page.locator('table tbody tr')).toHaveCount(0)
+
+    await page.locator('nav.pagination a.pagination-link', { hasText: 'Next' }).click()
+    await expect(page).toHaveURL(/page=2/)
+    await expect(page).toHaveURL(/view=grid/)
+    await expect(page.locator('.grid-view .grid-card')).toHaveCount(2)
+
+    await page.locator('.view-toggle a', { hasText: 'Table' }).click()
+    await expect(page).toHaveURL(/view=table/)
+    await expect(page.locator('.grid-view')).toHaveCount(0)
+    await expect(page.locator('table tbody tr').first()).toBeVisible()
+  })
+})
