@@ -149,3 +149,49 @@ test.describe('Admin grid view (#388)', () => {
     await expect(page.locator('table tbody tr').first()).toBeVisible()
   })
 })
+
+test.describe('Admin controls under the nonce-only CSP (#388)', () => {
+  test.use({ storageState: 'tests/e2e/.auth/user.json' })
+
+  // Inline on* attributes are blocked by the admin CSP: they render, but the browser
+  // refuses to run them. Count both the attributes and the browser's refusals.
+  async function inlineHandlers (page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+      const found: string[] = []
+      for (const el of document.querySelectorAll('*')) {
+        for (const attr of el.getAttributeNames()) {
+          if (attr.startsWith('on')) found.push(`${el.tagName.toLowerCase()}[${attr}]`)
+        }
+      }
+      return found
+    })
+  }
+
+  test('list and edit pages carry no inline handlers and the browser blocks nothing', async ({ page }) => {
+    const violations: string[] = []
+    await page.exposeFunction('reportCspViolation', (v: string) => { violations.push(v) })
+    await page.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', (e) => {
+        const report = (window as unknown as { reportCspViolation: (v: string) => void }).reportCspViolation
+        report(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`)
+      })
+    })
+
+    await page.goto('/admin/tasks')
+    expect(await inlineHandlers(page)).toEqual([])
+    await page.locator('.bulk-select-all').check()
+    await page.locator('.bulk-select-all').uncheck()
+    await page.locator('select[name="filter_priority"]').selectOption('low')
+    await expect(page).toHaveURL(/filter_priority=low/)
+    expect(await inlineHandlers(page)).toEqual([])
+
+    await page.goto('/admin/files?view=grid')
+    expect(await inlineHandlers(page)).toEqual([])
+
+    await page.goto('/admin/tasks/new')
+    await expect(page.locator('.array-field[data-field="steps"]')).toBeVisible()
+    expect(await inlineHandlers(page)).toEqual([])
+
+    expect(violations).toEqual([])
+  })
+})
