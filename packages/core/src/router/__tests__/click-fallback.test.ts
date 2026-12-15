@@ -84,3 +84,33 @@ describe('link click when client-side navigation fails', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 })
+
+describe('back/forward when client-side navigation fails', () => {
+  let handle: RouterHandle | null = null
+  let reload: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    window.history.replaceState({ url: '/' }, '', '/')
+    const main = document.createElement('main')
+    main.innerHTML = '<p>Current</p>'
+    document.body.appendChild(main)
+    reload = vi.fn()
+    vi.spyOn(window.location, 'reload').mockImplementation(reload)
+  })
+
+  afterEach(() => {
+    handle?.destroy()
+    handle = null
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  // The URL bar already shows the history entry; a reload loads that page
+  // instead of leaving the old content under the new URL.
+  it('reloads when the page for the history entry cannot be swapped in', async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('<main>Gone</main>', 410))
+    handle = initRouter({}, fetchFn).unwrapOr(null)
+    window.dispatchEvent(new PopStateEvent('popstate', { state: { url: '/gone' } }))
+    await vi.waitFor(() => { expect(reload).toHaveBeenCalled() })
+  })
+})
