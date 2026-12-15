@@ -265,6 +265,33 @@ Server-rendered HTML admin interface. Auto-generated from registered collections
 - `/admin/:collection/new` — Create form (CSRF protected, Zod validated)
 - `/admin/:collection/:id/edit` — Edit form
 
+### Localization
+
+Pass `localization` to `buildCms` and mark fields `localized: true`. Create the tables with
+`generateCreateTableSql(collection, true)`, so localized fields are JSONB columns holding one
+value per locale (`{ "en": "Hello", "es": "Hola" }`).
+
+```typescript
+const cms = buildCms({
+  db: pool,
+  secret,
+  collections: [pages],
+  localization: {
+    defaultLocale: 'en',
+    locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
+  }
+})
+```
+
+For a collection with localized fields the admin works in one locale at a time, chosen with
+`?locale=` (an unknown code falls back to the default): the list has a locale selector and shows
+each value in that locale, falling back to the default locale; the edit form has locale tabs and
+saves only that locale's values, leaving the other translations alone. The Local API does the
+same with `locale` on `find`, `create` and `update`, and the REST API with `?locale=`.
+
+`valence.config.ts` has no `localization` option yet; this works when you call `buildCms`
+yourself.
+
 ### Auth Protection
 
 ```typescript

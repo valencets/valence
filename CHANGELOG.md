@@ -89,6 +89,20 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   of emptying the list, `?view=grid` shows the grid on upload collections, select filters and the
   locale selector no longer use inline `onchange` (the nonce-only CSP blocked them), select all
   checks every row, and array fields show their rows and add, edit and remove them.
+- cms: the admin works with localized collections. `buildCms` never passed `localization` to
+  the admin, so a localized collection had no locale selector or tabs, its edit form showed the
+  raw JSONB, and a save replaced every translation with the one string typed. The admin now
+  reads `?locale=`, shows the selector and tabs, and saves, autosaves and creates in that locale;
+  the dashboard and relation options show the default locale's text.
+- cms: localized rows can be saved in Postgres. With localization on, the search trigger from
+  `generateCreateTableSql(collection, true)` compared a JSONB column with `''`, which Postgres
+  rejects, so every insert and update failed; it now indexes JSONB with `to_tsvector(jsonb)`.
+  Tables created by the old generator keep the old trigger function: regenerate the
+  `<slug>_search_update()` function (the `CREATE OR REPLACE FUNCTION` block of the new SQL) to fix
+  them. `create` with a `locale` also stored the value as a JSON string instead of an object.
+- cms: an `update` with a `locale` runs the collection and field hooks (`beforeValidate`,
+  `beforeChange`, `afterChange`, the publish hooks), as any update does. It skipped them before,
+  in the Local API and the REST API's `PATCH ?locale=`.
 - cms: autosave no longer uses up the edit form's CSRF token. On collections with drafts, once
   an autosave had run, the next autosave and the editor's Save Draft or Publish answered 403
   "invalid CSRF token". Autosave now checks the token without using it; the form submit still
