@@ -212,7 +212,7 @@ export function createAdminRoutes (
       if (f.type !== 'relation' || !('relationTo' in f)) continue
       const relCol = collections.get(f.relationTo)
       if (relCol.isErr()) continue
-      const result = await api.find({ collection: f.relationTo })
+      const result = await api.find({ collection: f.relationTo, locale: localization?.defaultLocale })
       const rows = result.match(
         (r) => r as Array<{ id: string; [key: string]: string | number | boolean | null }>,
         () => []
@@ -434,7 +434,8 @@ export function createAdminRoutes (
       const statsPromises = allCollections.map(async (col) => {
         const countResult = await api.count({ collection: col.slug })
         const count = countResult.match((n) => n, () => 0)
-        const recentResult = await api.find({ collection: col.slug, limit: 5 })
+        // Localized columns are JSONB; read them as text in the default locale for the labels
+        const recentResult = await api.find({ collection: col.slug, limit: 5, locale: localization?.defaultLocale })
         const recent = recentResult.match(
           (rows) => rows as Array<{ id: string; [key: string]: string | number | boolean | null }>,
           () => []
