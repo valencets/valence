@@ -13,6 +13,7 @@ import { renderAdminLayout } from './layout.js'
 import { renderDashboard } from './dashboard.js'
 import { renderListView } from './list-view.js'
 import type { ListViewPagination } from './list-view.js'
+import { readListFilters } from './list-filters.js'
 import { renderEditView, renderFormFieldsFragment } from './edit-view.js'
 import type { RelationContext } from './field-renderers.js'
 import { createLocalApi } from '../api/local-api.js'
@@ -441,13 +442,7 @@ export function createAdminRoutes (
         }
         const sort = rawSort
 
-        const filters: Record<string, string> = {}
-        for (const [key, val] of params.entries()) {
-          if (key.startsWith('filter_') && val) {
-            const fieldName = key.slice('filter_'.length)
-            filters[fieldName] = val
-          }
-        }
+        const { viewFilters, queryFilters } = readListFilters(col, params, allowedFields)
 
         const findArgs = {
           collection: col.slug,
@@ -455,7 +450,7 @@ export function createAdminRoutes (
           orderBy: { field: sort, direction: dir },
           page,
           perPage,
-          filters: Object.keys(filters).length > 0 ? filters : undefined,
+          filters: Object.keys(queryFilters).length > 0 ? queryFilters : undefined,
           includeDrafts: true
         }
 
@@ -492,7 +487,7 @@ export function createAdminRoutes (
           query,
           sort,
           dir,
-          filters: Object.keys(filters).length > 0 ? filters : undefined,
+          filters: Object.keys(viewFilters).length > 0 ? viewFilters : undefined,
           csrfToken: listCsrfToken
         })
         const html = renderAdminLayout({
