@@ -1415,15 +1415,23 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
   }
 
   const result = await runMigrations(pool, migrations)
-  await closePool(pool)
-
   if (result.isErr()) {
+    await closePool(pool)
     log(`Migration error: ${result.error.message}`)
     return false
   }
 
-  // Validate column naming conventions on all tables (best-effort, non-fatal)
-  await ResultAsync.fromPromise(
+  // The check needs the pool, so it runs before closePool: a closed pool
+  // rejects every query and the warnings were lost.
+  await warnAboutColumnNames(pool)
+  await closePool(pool)
+  log(`Applied ${result.value} migration(s).`)
+  return true
+}
+
+// Column naming conventions on all tables: best-effort warnings, never fatal.
+async function warnAboutColumnNames (pool: DbPool): Promise<void> {
+  return ResultAsync.fromPromise(
     (async () => {
       const tables = await pool.sql.unsafe(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
@@ -1450,10 +1458,7 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
       }
     })(),
     () => null
-  )
-
-  log(`Applied ${result.value} migration(s).`)
-  return true
+  ).unwrapOr(undefined)
 }
 
 async function seedTarget (target: DbConfig): Promise<void> {
