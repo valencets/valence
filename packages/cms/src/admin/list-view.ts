@@ -82,7 +82,7 @@ function renderSelectFilter (args: ListViewArgs, f: SelectFieldConfig): string {
     return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
   }).join('')
   return `<label class="list-filter-label">${escapeHtml(f.label ?? f.name)}
-  <select name="${name}" class="form-select" onchange="this.form.submit()">
+  <select name="${name}" class="form-select" data-autosubmit>
     <option value="">All</option>
     ${options}
   </select>
@@ -181,7 +181,7 @@ function renderLocaleSelector (args: ListViewArgs): string {
     return `<option value="${escapeHtml(l.code)}"${sel}>${escapeHtml(l.label)}</option>`
   }).join('')
 
-  return `<select name="locale" class="form-select locale-selector" onchange="var p=new URLSearchParams(window.location.search);p.set('locale',this.value);window.location.search=p.toString()">
+  return `<select name="locale" class="form-select locale-selector">
     ${options}
   </select>`
 }

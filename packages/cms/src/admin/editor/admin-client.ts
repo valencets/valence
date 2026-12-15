@@ -3,6 +3,7 @@ import { themeManager, ThemeMode, createTokenSheet } from '@valencets/ui'
 import overrideCss from '../styles/km-overrides.css'
 import { initBlocksFields } from './blocks-client.js'
 import { initMediaUploads } from './media-upload-client.js'
+import { initListControls } from './list-controls-client.js'
 
 // Kinetic Monolith: set dark theme + overrides BEFORE registering components
 // so elements adopt the correct sheet on first connect
@@ -71,3 +72,6 @@ if (conditionalForm) {
 
 // Wire up media upload fields
 initMediaUploads(document)
+
+// Filter selects, locale selector and select all on list pages
+initListControls(document)
