@@ -192,3 +192,49 @@ describe('autosave indicator HTML in edit view', () => {
     expect(html).toContain('val-autosave')
   })
 })
+
+describe('autosave and the page CSRF token', () => {
+  // The edit form and its <val-autosave> carry the same token, so an autosave must not
+  // use it up: the editor's Save Draft or Publish after an autosave would answer 403.
+  async function editPageToken (routes: ReturnType<typeof createAdminRoutes>): Promise<string> {
+    const getReq: MockIncomingMessage = { headers: {}, url: '/admin/posts/abc/edit', method: 'GET', on: vi.fn(), removeAllListeners: vi.fn() }
+    let htmlBody = ''
+    const getRes: MockServerResponse = {
+      writeHead: vi.fn(),
+      end: vi.fn((data: string) => { htmlBody = data }),
+      setHeader: vi.fn(),
+      body: '',
+      statusCode: 200
+    }
+    await routes.get('/admin/posts/:id/edit')!.GET!(asReq(getReq), asRes(getRes), { id: 'abc' })
+    return htmlBody.match(/name="_csrf" value="([^"]+)"/)![1]!
+  }
+
+  function setup (): ReturnType<typeof createAdminRoutes> {
+    const registry = createCollectionRegistry()
+    registry.register(makeVersionedCollection())
+    const pool = makeMockPool([{ id: 'abc', title: 'Hello', slug: 'hello', _status: 'published' }])
+    return createAdminRoutes(pool, registry, { requireAuth: false })
+  }
+
+  it('accepts a second autosave with the same page token', async () => {
+    const routes = setup()
+    const token = encodeURIComponent(await editPageToken(routes))
+    const autosave = routes.get('/admin/posts/:id/autosave')!.POST!
+    const first = makeMockRes()
+    await autosave(makeMockReq(`_csrf=${token}&title=Hello+again&slug=hello`), first, { id: 'abc' })
+    const second = makeMockRes()
+    await autosave(makeMockReq(`_csrf=${token}&title=Hello+once+more&slug=hello`), second, { id: 'abc' })
+    expect(first.writeHead.mock.calls[0]?.[0]).toBe(200)
+    expect(second.writeHead.mock.calls[0]?.[0]).toBe(200)
+  })
+
+  it('lets the edit form publish after an autosave used its token', async () => {
+    const routes = setup()
+    const token = encodeURIComponent(await editPageToken(routes))
+    await routes.get('/admin/posts/:id/autosave')!.POST!(makeMockReq(`_csrf=${token}&title=Hello+again&slug=hello`), makeMockRes(), { id: 'abc' })
+    const res = makeMockRes()
+    await routes.get('/admin/posts/:id/edit')!.POST!(makeMockReq(`_csrf=${token}&_action=publish&title=Hello+again&slug=hello`), res, { id: 'abc' })
+    expect(res.writeHead.mock.calls[0]?.[0]).toBe(302)
+  })
+})
