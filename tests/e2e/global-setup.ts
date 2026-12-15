@@ -1,6 +1,6 @@
 import { createPool, closePool } from '@valencets/db'
 import type { DbConfig } from '@valencets/db'
-import { collection, field, hashPassword } from '@valencets/cms'
+import { collection, field, generateCreateTableSql, hashPassword } from '@valencets/cms'
 import { createTestApp } from '../integration/test-app.js'
 import type { TestApp } from '../integration/test-app.js'
 import { createAdminSql, getTestDbConfig } from '../integration/db-helpers.js'
@@ -75,6 +75,38 @@ const usersCollection = collection({
   ]
 })
 
+// Drafts, a select and an array field: the list controls and array rows of #388 (admin-controls.spec.ts)
+const tasksCollection = collection({
+  slug: 'tasks',
+  versions: { drafts: true },
+  timestamps: true,
+  fields: [
+    field.text({ name: 'title', required: true }),
+    field.select({
+      name: 'priority',
+      options: [
+        { label: 'Low', value: 'low' },
+        { label: 'Medium', value: 'medium' },
+        { label: 'High', value: 'high' }
+      ]
+    }),
+    field.array({
+      name: 'steps',
+      fields: [
+        field.text({ name: 'label' }),
+        field.boolean({ name: 'done' })
+      ]
+    })
+  ]
+})
+
+const TASK_SEEDS: ReadonlyArray<readonly [string, string, string, string]> = [
+  ['Draft low', 'low', 'draft', '[]'],
+  ['Draft high', 'high', 'draft', '[]'],
+  ['Published high', 'high', 'published', '[]'],
+  ['Array task', 'medium', 'published', JSON.stringify([{ label: 'Plan', done: true }, { label: 'Build', done: false }])]
+]
+
 let app: TestApp | undefined
 
 // Same PG* defaults as the integration suite (the `pnpm db:up` Postgres on localhost:55432).
@@ -115,10 +147,18 @@ async function globalSetup (): Promise<() => Promise<void>> {
     ['Welcome Post', 'welcome-post', '<p>Hello from E2E tests!</p>', true]
   )
 
+  await pool.sql.unsafe(generateCreateTableSql(tasksCollection))
+  for (const seed of TASK_SEEDS) {
+    await pool.sql.unsafe(
+      'INSERT INTO "tasks" ("title", "priority", "_status", "steps") VALUES ($1, $2, $3, $4::jsonb)',
+      [...seed]
+    )
+  }
+
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, usersCollection],
+    collections: [postsCollection, usersCollection, tasksCollection],
     secret: 'e2e-test-secret'
   })
 

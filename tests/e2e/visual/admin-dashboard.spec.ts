@@ -12,6 +12,8 @@ test.describe('Visual: Dashboard', () => {
     await expect(page).toHaveScreenshot('dashboard-page.png', {
       mask: [
         page.locator('.stat-count'),
+        // Which documents are newest depends on the order other specs ran in
+        page.locator('table tbody td:nth-child(2)'),
         page.locator('table tbody td:nth-child(3)')
       ]
     })
