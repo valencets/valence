@@ -97,7 +97,10 @@ export function createAuthRoutes (
       }
 
       loginLimiter.reset(email)
-      await destroyUserSessions(user.id, pool)
+      // One session per user: if the older ones cannot be ended they stay
+      // valid, so do not hand out a new one as if they had been.
+      const revoked = await destroyUserSessions(user.id, pool)
+      if (revoked.isErr()) { sendErrorJson(res, 'Login failed', 500); return }
       const sessionResult = await createSession(user.id, pool)
       if (sessionResult.isErr()) { sendErrorJson(res, 'Login failed', 500); return }
 
