@@ -46,6 +46,18 @@ every admin form post are read up to 1 MB; media uploads up to 10 MB. A larger b
 `Content-Length` over the cap, gets 413 with `Connection: close`. The body reader also settles
 (400) when the client goes away before or during the read, where it used to wait forever.
 
+**@valencets/cms: upload collections get their media columns, and an upload creates a
+document.** `upload: true` now adds `filename`, `mimeType`, `filesize`, `storedPath` and
+`altText` to the collection (in `buildCms` and in `generateCreateTableSql`), as the guide always
+said; a field you declare under one of those names is kept as declared. `POST /media/upload` now
+inserts a document in the upload collection and answers `201` with `id` and `collection` next to
+the file metadata, and applies the collection's `mimeTypes`, `maxFileSize`, `focalPoint` and
+`imageSizes`. With more than one upload collection, name one with `?collection=<slug>` (400
+without it). Upgrade: add the five columns to existing upload tables, for example
+`ALTER TABLE "media" ADD COLUMN "filename" TEXT, ADD COLUMN "mimeType" TEXT, ADD COLUMN "filesize"
+INTEGER, ADD COLUMN "storedPath" TEXT, ADD COLUMN "altText" TEXT;` (add `NOT NULL` to the first
+four once old rows are filled in).
+
 **@valencets/valence: `readRequestBody` is capped at 1 MB.** It takes an optional `maxBytes`
 (default `DEFAULT_ACTION_MAX_BODY_BYTES`, 1 MB) and rejects a larger body or a dropped
 connection. `readActionBody` returns the same as a `Result` instead of rejecting. Action form
@@ -72,6 +84,9 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 
 ### Fixes and additions
 
+- cms: uploading from a media field in the admin works (#390): the client sends the raw file
+  with `X-Filename`, the field keeps the new document's id, and a required media field that
+  already has a value no longer asks for the file again.
 - cms: the admin saves array, blocks, multiselect and group fields (#389); block inputs no
   longer overwrite collection fields; bulk actions read every checked id; the unpublish route is
   registered; the query builder accepts fields nested in layout fields.

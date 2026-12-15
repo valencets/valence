@@ -236,8 +236,25 @@ drafts to anonymous callers. `POST ?draft=true` saves a draft, `PATCH ?publish=t
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/media/upload` | Upload file (raw body, `X-Filename` header) |
-| `GET` | `/media/:filename` | Serve uploaded file |
+| `POST` | `/media/upload?collection=<slug>` | Upload a file and create its document (session required) |
+| `GET` | `/media/:filename` | Serve uploaded file (public) |
+
+The upload body is the raw file; its name goes in `X-Filename` (letters, digits, `.`, `_`, `-`).
+The file is checked against the collection's `mimeTypes` and `maxFileSize` (10 MB at most),
+stored under a random name, resized to `imageSizes` if set, and a document is created in the
+upload collection with `filename`, `mimeType`, `filesize` and `storedPath`. The answer is `201`
+with that metadata plus `id` and `collection`. `?collection=` may be left out when only one
+collection has `upload` set.
+
+```bash
+curl -X POST 'http://localhost:3000/media/upload?collection=media' \
+  -H 'Cookie: cms_session=<session id>' -H 'X-Filename: cat.png' \
+  --data-binary @cat.png
+# {"filename":"cat.png","storedPath":"3f…e1.png","mimeType":"image/png","filesize":1234,"id":"…","collection":"media"}
+```
+
+In the admin, a `field.media({ relationTo: 'media' })` field uploads to its `relationTo`
+collection and stores the new document's id.
 
 ## Admin Panel
 
