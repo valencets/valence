@@ -6,6 +6,7 @@ import type { DbPool } from '@valencets/db'
 import type { CmsInstance, CollectionConfig, LocalizationConfig } from '@valencets/cms'
 import { validateCollections } from './validate-collections.js'
 import { DEFAULT_ACTION_MAX_BODY_BYTES } from './action.js'
+import { resolveScheduledPublish } from './publish-scheduler.js'
 import type { StoreInput, StoreState } from '@valencets/store'
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>) => void | Promise<void>
@@ -132,6 +133,13 @@ export interface ValenceConfig {
   readonly routes?: readonly RouteConfig[] | undefined
   // Enable the GraphQL endpoint at POST /graphql. Requires @valencets/graphql installed.
   readonly graphql?: boolean | undefined
+  /** Publishes drafts whose `publish_at` has passed. `valence dev` and `valence start`
+   *  run it when a collection has `versions: { drafts: true }`; `enabled: false` turns it
+   *  off (for example when another process publishes). Checks every 60 s by default. */
+  readonly scheduledPublish?: {
+    readonly enabled?: boolean | undefined
+    readonly intervalMs?: number | undefined
+  } | undefined
 }
 
 export interface ResolvedValenceConfig {
@@ -178,6 +186,10 @@ export interface ResolvedValenceConfig {
   readonly stores?: readonly StoreInput[] | undefined
   // Whether GraphQL endpoint is enabled.
   readonly graphql?: boolean | undefined
+  readonly scheduledPublish: {
+    readonly enabled: boolean
+    readonly intervalMs: number
+  }
 }
 
 export interface ConfigError {
@@ -257,6 +269,11 @@ const configSchema = z.object({
   media: z.object({
     uploadDir: z.string().min(1),
     maxUploadBytes: z.number().int().min(1).optional()
+  }).optional(),
+  scheduledPublish: z.object({
+    enabled: z.boolean().optional(),
+    // Each check is one UPDATE per drafts collection; under a second is a busy loop.
+    intervalMs: z.number().int().min(1000).optional()
   }).optional()
 })
 
@@ -338,7 +355,8 @@ export function defineConfig (config: ValenceConfig): Result<ResolvedValenceConf
     onServer,
     routes,
     stores,
-    graphql
+    graphql,
+    scheduledPublish: resolveScheduledPublish(data.scheduledPublish)
   }
 
   return ok(resolved)

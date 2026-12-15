@@ -236,6 +236,11 @@ export interface ResolvedValenceConfig {
     // (undocumented)
     readonly routes?: readonly RouteConfig[] | undefined;
     // (undocumented)
+    readonly scheduledPublish: {
+        readonly enabled: boolean;
+        readonly intervalMs: number;
+    };
+    // (undocumented)
     readonly server: {
         readonly port: number;
         readonly host: string;
@@ -343,6 +348,10 @@ export interface ValenceConfig {
     readonly onServer?: ((ctx: OnServerContext) => void | Promise<void>) | undefined;
     // (undocumented)
     readonly routes?: readonly RouteConfig[] | undefined;
+    readonly scheduledPublish?: {
+        readonly enabled?: boolean | undefined;
+        readonly intervalMs?: number | undefined;
+    } | undefined;
     // (undocumented)
     readonly server: {
         readonly port: number;

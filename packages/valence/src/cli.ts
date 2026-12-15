@@ -29,6 +29,7 @@ import { scaffoldFsd } from './scaffold/fsd-scaffold.js'
 import { collectAdminAnswers, createMutableOutput, insertAdminUser } from './user-create.js'
 import { toDevDbConfig, ensureDevDatabase, ensureDatabase, EnsureDatabaseStatus } from './dev-database.js'
 import { createLateStoreReader } from './late-store-reader.js'
+import { startScheduledPublish } from './publish-scheduler.js'
 import { rejectDeclaredOversize } from './declared-body-limit.js'
 import { generateMigration } from './migrate-generate.js'
 
@@ -885,6 +886,8 @@ async function runDev (): Promise<void> {
   // User-defined routes with loaders/actions
   const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator, { maxBodyBytes: loadedConfig.server.maxBodyBytes })
 
+  const publishScheduler = startScheduledPublish(pool, cms.collections, loadedConfig.scheduledPublish, log)
+
   server.listen(port, async () => {
     // Fire plugin onReady hooks
     for (const hooks of cms.pluginHooks) {
@@ -904,6 +907,8 @@ async function runDev (): Promise<void> {
   process.on('SIGINT', async () => {
     log('Shutting down...')
     if (configWatcher) configWatcher.close()
+    // Before the pool closes: a tick on a closed pool logs a failed publish.
+    publishScheduler?.stop()
     server.close()
     await closePool(pool)
     process.exit(0)
@@ -1137,6 +1142,8 @@ export async function runStart (): Promise<void> {
   // User-defined routes with loaders/actions
   const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator, { maxBodyBytes: loadedConfig.server.maxBodyBytes })
 
+  const publishScheduler = startScheduledPublish(pool, cms.collections, loadedConfig.scheduledPublish, log)
+
   server.listen(port, async () => {
     // Fire plugin onReady hooks
     for (const hooks of cms.pluginHooks) {
@@ -1155,6 +1162,9 @@ export async function runStart (): Promise<void> {
 
   const shutdown = async () => {
     log('Shutting down...')
+    // Stopped first: open keep-alive connections can hold server.close for
+    // seconds, and no new publish should start once shutdown has begun.
+    publishScheduler?.stop()
     server.close(async () => {
       await closePool(pool)
       process.exit(0)
