@@ -96,4 +96,26 @@ describe('admin list filters (#388)', () => {
     expect(sql.some(s => s.includes('nope'))).toBe(false)
     expect(html).toContain('Hello')
   })
+
+  it('renders the grid for ?view=grid on an upload collection', async () => {
+    const { html } = await getList('/admin/media?view=grid')
+    expect(html).toContain('grid-view')
+    expect(html).toContain('view-toggle-btn view-toggle-active">Grid')
+  })
+
+  it('keeps the table for ?view=grid on a collection without uploads', async () => {
+    const { html } = await getList('/admin/posts?view=grid')
+    expect(html).not.toContain('grid-view')
+    expect(html).toContain('<table>')
+  })
+
+  it('keeps the grid in pagination links', async () => {
+    const pool = makeMockPool([{ id: 'a1', alt: 'x', count: 60 }])
+    const registry = createCollectionRegistry()
+    registry.register(media)
+    const routes = createAdminRoutes(pool, registry, { requireAuth: false })
+    const res = makeRes()
+    await routes.get('/admin/media')!.GET!(makeReq('/admin/media?view=grid'), res, {})
+    expect(res.body).toMatch(/href="\?[^"]*view=grid[^"]*page=2/)
+  })
 })
