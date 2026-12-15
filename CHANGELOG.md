@@ -133,6 +133,13 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   user's older sessions, instead of issuing a new one beside them.
 - cms: saving a document in the admin waits for its revision; when the revision cannot be
   written the document is still saved and the toast says the history has a gap.
+- cms: `startPublishScheduler` logs the collection and the database error when a scheduled
+  publish fails; it used to drop the error and leave the document a draft with no trace.
+- cms: an edit the admin rejects (invalid CSRF token, failed validation, a failed save)
+  re-renders with the document's stored status, so a published document keeps its Published
+  badge and Unpublish button instead of showing as a Draft.
+- cms: when `@valencets/ui` fails to load or register in the admin, the console says why and
+  the page shows a message; the hidden admin controls used to stay blank with no word.
 - core: a link click whose client-side navigation fails (error status, a response without the
   fragment header, no container to swap into) loads the page in full instead of doing nothing;
   a failed back/forward navigation reloads the page. A navigation aborted by a newer one does
@@ -147,8 +154,9 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   seeds every database it migrates, mints `CMS_SECRET` with `crypto.randomBytes` and builds
   cleanly; `--help` works per command; `user:create` takes piped answers and hides the password;
   `valence migrate` names the database it targets, runs its column naming check while the pool
-  is still open (it ran on a closed pool and never warned), and closes the pool when there is
-  nothing to migrate.
+  is still open (it ran on a closed pool and never warned), closes the pool when there is
+  nothing to migrate, and reports telemetry migrations that fail to load or run (still not
+  fatal; they used to fail silently).
 - valence: `localization` in `valence.config.ts`. It was dropped without a word, so a valence app
   could not turn on the localized admin and API. `defineConfig` now validates it (at least one
   locale, `defaultLocale` among them, language-tag codes) and `valence dev` and `valence start`
