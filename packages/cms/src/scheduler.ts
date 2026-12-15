@@ -16,14 +16,19 @@ export function startPublishScheduler (
     for (const col of collections.getAll()) {
       if (!col.versions?.drafts) continue
       if (!isValidIdentifier(col.slug)) continue
-      // Scheduled publish — failure is non-fatal, contained at the boundary
+      // A failed run must not stop the timer (the next tick retries), but it
+      // must be visible: otherwise a post stays a draft past its publish
+      // time and nothing says why.
       ResultAsync.fromPromise(
         pool.sql.unsafe(
           `UPDATE "${col.slug}" SET "_status" = 'published', "publish_at" = NULL, "updated_at" = NOW() WHERE "_status" = 'draft' AND "publish_at" IS NOT NULL AND "publish_at" <= NOW() AND "deleted_at" IS NULL`,
           []
         ),
-        () => undefined
-      )
+        (e) => e instanceof Error ? e.message : String(e)
+      ).mapErr((message) => {
+        console.error(`  Scheduled publish failed for "${col.slug}": ${message}`)
+        return message
+      })
     }
   }, intervalMs)
 
