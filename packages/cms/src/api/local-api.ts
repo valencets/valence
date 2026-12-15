@@ -419,18 +419,7 @@ export function createLocalApi (
       data = applyWriteFilter(data, args.collection, 'update')
 
       const localizedNames = new Set(col.value.fields.filter(f => f.localized).map(f => f.name))
-      if (args.locale && localizedNames.size > 0) {
-        return ResultAsync.fromPromise(
-          pool.sql.begin(async (tx) => {
-            const txPool = txAsPool(tx)
-            const result = await unwrapTx(
-              mergeLocalizedUpdate(txPool, col.value.slug, args.id, data, localizedNames, args.locale as string)
-            )
-            return applyReadFilter(result, args.collection)
-          }),
-          mapTxError
-        )
-      }
+      const mergeLocale = localizedNames.size > 0 ? args.locale : undefined
 
       const fields = col.value.fields
       const beforeValidateHooks = col.value.hooks?.beforeValidate
@@ -440,6 +429,11 @@ export function createLocalApi (
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
             const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            // With a locale, localized columns merge that one locale into their JSONB; the hooks
+            // around the write are the same either way.
+            const write = (writeData: DocumentData): ResultAsync<DocumentRow, CmsError> => mergeLocale
+              ? mergeLocalizedUpdate(txPool, col.value.slug, args.id, writeData, localizedNames, mergeLocale)
+              : txQb.query(args.collection).includeDrafts().where('id', args.id).update(writeData)
 
             const fieldData = await unwrapTx(
               runFieldHooks('beforeChange', fields, updateData, args.id, args.collection)
@@ -453,16 +447,14 @@ export function createLocalApi (
                   fieldData as DocumentData,
                   args.id,
                   args.collection,
-                  (finalData) => txQb.query(args.collection).includeDrafts().where('id', args.id).update(finalData)
+                  write
                 )
               )
               return applyReadFilter(result, args.collection)
             }
 
             // Writes by ID address the row whatever its status (drafts are edited and published by ID)
-            const result = await unwrapTx(
-              txQb.query(args.collection).includeDrafts().where('id', args.id).update(fieldData as DocumentData)
-            )
+            const result = await unwrapTx(write(fieldData as DocumentData))
             const afterResult = await unwrapTx(
               runFieldHooks('afterChange', fields, result, args.id, args.collection)
             )
