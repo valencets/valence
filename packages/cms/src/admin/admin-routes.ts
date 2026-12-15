@@ -784,20 +784,22 @@ export function createAdminRoutes (
         }
         const shouldPublish = String(_action ?? '') === 'publish'
         const result = await api.update({ collection: col.slug, id, data: stripUndefined(validation.data as DocumentData), publish: shouldPublish || undefined, locale })
-        result.match(
-          (updated) => {
-            // Save revision on successful update
-            saveRevision(pool, col.slug, id, updated as Record<string, string | number | boolean | null>)
-            setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} updated successfully` })
-            res.writeHead(302, { Location: listUrl(col, locale) })
-            res.end()
-          },
-          (err) => {
-            const token = freshCsrfToken(req)
-            const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Error: ${err.message}` }, undefined, localeConfig)
-            sendHtml(res, html, 400)
-          }
-        )
+        if (result.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        // The document is saved either way; a lost revision only gets a
+        // different message, so the editor knows the history has a gap.
+        const label = col.labels?.singular ?? col.slug
+        const revision = await saveRevision(pool, col.slug, id, result.value as Record<string, string | number | boolean | null>)
+        setFlashCookie(res, revision.match(
+          (): FlashMessage => ({ type: 'success', text: `${label} updated successfully` }),
+          (e): FlashMessage => ({ type: 'error', text: `${label} updated, but its revision could not be saved: ${e.message}` })
+        ))
+        res.writeHead(302, { Location: listUrl(col, locale) })
+        res.end()
       })
     })
 
