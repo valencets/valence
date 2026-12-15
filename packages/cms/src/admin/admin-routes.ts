@@ -24,6 +24,7 @@ import { hasLocalizedFields } from '../schema/field-utils.js'
 import { createSession, validateSession, destroySession, buildSessionCookie, buildExpiredSessionCookie, DEFAULT_SESSION_MAX_AGE } from '../auth/session.js'
 import { verifyPassword } from '../auth/password.js'
 import { parseCookie } from '../auth/cookie.js'
+import { createAdminCsrfStore } from './csrf-store.js'
 import { renderLoginPage } from './login-view.js'
 import { renderAnalyticsView } from './analytics-view.js'
 import { renderRevisionList, renderRevisionDiff } from './revision-view.js'
@@ -39,7 +40,7 @@ import { decodeAdminForm, toFormSnapshot } from './form-body.js'
 import type { AdminFormData } from './form-body.js'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { generateNonce, setSecurityHeaders, CSP_NONCE_PLACEHOLDER, generateCsrfToken, validateCsrfToken } from '@valencets/core/server'
+import { generateNonce, setSecurityHeaders, CSP_NONCE_PLACEHOLDER } from '@valencets/core/server'
 import { fileURLToPath } from 'node:url'
 
 export type AdminRouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: Record<string, string>) => Promise<void>
@@ -146,37 +147,24 @@ export function createAdminRoutes (
   const localization = options.localization
   const api = createLocalApi(pool, collections, globals, localization?.defaultLocale)
   const localeCodes = new Set(localization?.locales.map(l => l.code) ?? [])
-  const CSRF_TTL_MS = 3_600_000
-  const csrfTokens = new Map<string, number>()
+  const csrf = createAdminCsrfStore()
   const loginLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 900_000 })
 
-  function evictExpiredTokens (): void {
-    const now = Date.now()
-    for (const [token, createdAt] of csrfTokens) {
-      if (now - createdAt > CSRF_TTL_MS) csrfTokens.delete(token)
-    }
+  // Admin tokens belong to the session that loaded the page (see csrf-store.ts). With
+  // requireAuth: false a browser without a session shares the empty key.
+  function sessionKeyOf (req: IncomingMessage): string {
+    return parseCookie(req.headers.cookie ?? '', 'cms_session') ?? ''
   }
 
-  function findCsrfToken (submitted: string): string | null {
-    evictExpiredTokens()
-    for (const [stored] of csrfTokens) {
-      if (validateCsrfToken(submitted, stored)) return stored
-    }
-    return null
-  }
-
-  function validateCsrf (submitted: string): boolean {
-    const stored = findCsrfToken(submitted)
-    if (stored === null) return false
-    csrfTokens.delete(stored)
-    return true
+  function validateCsrf (submitted: string, req: IncomingMessage): boolean {
+    return csrf.consume(submitted, sessionKeyOf(req))
   }
 
   // Autosave posts the edit form's own token every few seconds; using it up would make the
-  // editor's Save Draft or Publish answer 403. It still expires with the TTL and is used up
-  // by the form submit.
-  function checkCsrfKeep (submitted: string): boolean {
-    return findCsrfToken(submitted) !== null
+  // editor's Save Draft or Publish answer 403. It still expires with the TTL, is used up by
+  // the form submit, and only works in the session that loaded the page.
+  function checkCsrfKeep (submitted: string, req: IncomingMessage): boolean {
+    return csrf.check(submitted, sessionKeyOf(req))
   }
 
   /**
@@ -201,10 +189,12 @@ export function createAdminRoutes (
     return locale === undefined ? `/admin/${col.slug}` : `/admin/${col.slug}?locale=${encodeURIComponent(locale)}`
   }
 
-  function freshCsrfToken (): string {
-    const token = generateCsrfToken()
-    csrfTokens.set(token, Date.now())
-    return token
+  function freshCsrfToken (req: IncomingMessage): string {
+    return csrf.issue(sessionKeyOf(req))
+  }
+
+  function freshLoginToken (): string {
+    return csrf.issueLogin()
   }
 
   async function buildRelationContext (col: CollectionConfig): Promise<RelationContext> {
@@ -284,14 +274,14 @@ export function createAdminRoutes (
   // --- Auth routes (no auth wrap) ---
   routes.set('/admin/login', {
     GET: async (_req, res) => {
-      const token = freshCsrfToken()
+      const token = freshLoginToken()
       const html = renderLoginPage({ csrfToken: token })
       sendHtml(res, html)
     },
     POST: async (req, res) => {
       const bodyResult = await safeReadFormBody(req)
       if (bodyResult.isErr()) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Bad request', csrfToken: token })
         closeIfTooLarge(res, bodyResult.error)
         sendHtml(res, html, bodyErrorStatus(bodyResult.error))
@@ -299,15 +289,15 @@ export function createAdminRoutes (
       }
       const formData = bodyResult.value
       const submittedToken = String(formData._csrf ?? '')
-      if (!submittedToken || !validateCsrf(submittedToken)) {
-        const token = freshCsrfToken()
+      if (!submittedToken || !csrf.consumeLogin(submittedToken)) {
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Invalid form submission. Please try again.', csrfToken: token })
         sendHtml(res, html, 403)
         return
       }
       const ip = req.socket.remoteAddress ?? 'unknown'
       if (!loginLimiter.check(ip)) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Too many login attempts. Please try again later.', csrfToken: token })
         sendHtml(res, html, 429)
         return
@@ -315,7 +305,7 @@ export function createAdminRoutes (
       const email = String(formData.email ?? '').trim()
       const password = String(formData.password ?? '')
       if (!email || !password) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Email and password are required.', csrfToken: token })
         sendHtml(res, html, 400)
         return
@@ -327,7 +317,7 @@ export function createAdminRoutes (
         [email]
       )
       if (userResult.isErr()) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'An error occurred. Please try again.', csrfToken: token })
         sendHtml(res, html, 500)
         return
@@ -336,14 +326,14 @@ export function createAdminRoutes (
       if (!user) {
         // Prevent timing-based user enumeration (NEW-06)
         await verifyPassword(password, '$argon2id$v=19$m=65536,t=3,p=4$dummysalt$dummyhash')
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Invalid email or password.', csrfToken: token })
         sendHtml(res, html, 401)
         return
       }
       const verifyResult = await verifyPassword(password, user.password_hash)
       if (verifyResult.isErr() || !verifyResult.value) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Invalid email or password.', csrfToken: token })
         sendHtml(res, html, 401)
         return
@@ -351,7 +341,7 @@ export function createAdminRoutes (
       const sessionMaxAge = options.sessionMaxAge ?? DEFAULT_SESSION_MAX_AGE
       const sessionResult = await createSession(user.id, pool, sessionMaxAge)
       if (sessionResult.isErr()) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Could not create session. Please try again.', csrfToken: token })
         sendHtml(res, html, 500)
         return
@@ -524,7 +514,7 @@ export function createAdminRoutes (
           () => { docs = [] }
         )
 
-        const listCsrfToken = freshCsrfToken()
+        const listCsrfToken = freshCsrfToken(req)
         const content = renderListView({
           col,
           docs,
@@ -550,7 +540,7 @@ export function createAdminRoutes (
 
     routes.set(`/admin/${col.slug}/new`, {
       GET: wrap(async (req, res) => {
-        const token = freshCsrfToken()
+        const token = freshCsrfToken(req)
         const relationContext = await buildRelationContext(col)
         const content = renderEditView(col, null, token, relationContext, undefined, localeConfigFor(requestLocale(req, col)))
         const html = renderAdminLayout({
@@ -566,7 +556,7 @@ export function createAdminRoutes (
         const localeConfig = localeConfigFor(locale)
         const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
-          const token = freshCsrfToken()
+          const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, {}, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
           closeIfTooLarge(res, bodyResult.error)
           sendHtml(res, html, bodyErrorStatus(bodyResult.error))
@@ -575,8 +565,8 @@ export function createAdminRoutes (
         const formData = bodyResult.value
         const submittedToken = String(formData._csrf ?? '')
         const { _csrf, _action, ...data } = formData
-        if (!submittedToken || !validateCsrf(submittedToken)) {
-          const token = freshCsrfToken()
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
+          const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
@@ -585,7 +575,7 @@ export function createAdminRoutes (
         const validation = zodSchema.safeParse(data)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
-          const token = freshCsrfToken()
+          const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
@@ -599,7 +589,7 @@ export function createAdminRoutes (
             res.end()
           },
           (err) => {
-            const token = freshCsrfToken()
+            const token = freshCsrfToken(req)
             const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${err.message}` }, undefined, localeConfig)
             sendHtml(res, html, 400)
           }
@@ -649,7 +639,7 @@ export function createAdminRoutes (
         }
         const formData = bodyResult.value
         const submittedToken = String(formData._csrf ?? '')
-        if (!submittedToken || !validateCsrf(submittedToken)) {
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
           setFlashCookie(res, { type: 'error', text: 'Forbidden: invalid CSRF token' })
           res.writeHead(403, { Location: `/admin/${col.slug}/${id}/edit` })
           res.end()
@@ -684,7 +674,7 @@ export function createAdminRoutes (
           return
         }
         const submittedToken = String(bodyResult.value._csrf ?? '')
-        if (!submittedToken || !validateCsrf(submittedToken)) {
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
           setFlashCookie(res, { type: 'error', text: 'Forbidden: invalid CSRF token' })
           res.writeHead(403, { Location: editUrl })
           res.end()
@@ -710,7 +700,7 @@ export function createAdminRoutes (
         }
         const formParams = bodyResult.value
         const submittedToken = formParams.get('_csrf') ?? ''
-        if (!submittedToken || !validateCsrf(submittedToken)) {
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
           res.writeHead(403, { Location: `/admin/${col.slug}` })
           res.end()
           return
@@ -751,7 +741,7 @@ export function createAdminRoutes (
           sendHtml(res, 'Not found', 404)
           return
         }
-        const token = freshCsrfToken()
+        const token = freshCsrfToken(req)
         const relationContext = await buildRelationContext(col)
         const content = renderEditView(col, doc, token, relationContext, undefined, localeConfigFor(requestLocale(req, col)))
         const html = renderAdminLayout({
@@ -768,7 +758,7 @@ export function createAdminRoutes (
         const localeConfig = localeConfigFor(locale)
         const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
-          const token = freshCsrfToken()
+          const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id }, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
           closeIfTooLarge(res, bodyResult.error)
           sendHtml(res, html, bodyErrorStatus(bodyResult.error))
@@ -777,8 +767,8 @@ export function createAdminRoutes (
         const formData = bodyResult.value
         const submittedToken = String(formData._csrf ?? '')
         const { _csrf, _action, ...data } = formData
-        if (!submittedToken || !validateCsrf(submittedToken)) {
-          const token = freshCsrfToken()
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
+          const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
@@ -787,7 +777,7 @@ export function createAdminRoutes (
         const validation = zodSchema.safeParse(data)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
-          const token = freshCsrfToken()
+          const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
@@ -803,7 +793,7 @@ export function createAdminRoutes (
             res.end()
           },
           (err) => {
-            const token = freshCsrfToken()
+            const token = freshCsrfToken(req)
             const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...toFormSnapshot(data) }, token, { type: 'error', text: `Error: ${err.message}` }, undefined, localeConfig)
             sendHtml(res, html, 400)
           }
@@ -864,7 +854,7 @@ export function createAdminRoutes (
           }
           const formData = bodyResult.value
           const submittedToken = String(formData._csrf ?? '')
-          if (!submittedToken || !checkCsrfKeep(submittedToken)) {
+          if (!submittedToken || !checkCsrfKeep(submittedToken, req)) {
             res.writeHead(403)
             res.end(JSON.stringify({ success: false, error: 'Invalid CSRF token' }))
             return
