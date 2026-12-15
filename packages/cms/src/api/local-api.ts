@@ -35,6 +35,8 @@ interface FindByIDArgs {
   readonly whereClause?: WhereClause | undefined
   /** Also match drafts on versioned collections (admin lookups). Public reads leave this off. */
   readonly includeDrafts?: boolean | undefined
+  /** Read localized fields in this locale, falling back to the default locale. */
+  readonly locale?: string | undefined
 }
 
 interface CreateArgs {
@@ -339,7 +341,8 @@ export function createLocalApi (
       if (col.isErr()) return errAsync(col.error)
 
       const beforeReadHooks = col.value.hooks?.beforeRead
-      const base = qb.query(args.collection)
+      const query = qb.query(args.collection)
+      const base = args.locale ? query.locale(args.locale) : query
       const executeFindByID = (): ResultAsync<DocumentRow | null, CmsError> =>
         (args.includeDrafts === true ? base.includeDrafts() : base)
           .where('id', args.id)

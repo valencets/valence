@@ -321,12 +321,15 @@ export function createRestRoutes (
         if (!id) { sendErrorJson(res, 'Missing document ID', 400); return }
         const access = await checkAccess(col, 'read', req, user, res, id)
         if (!access.allowed) return
-        const wantsDrafts = parseUrlParams(req.url ?? '').get('draft') === 'true'
+        const params = parseUrlParams(req.url ?? '')
+        const locale = params.get('locale') ?? undefined
+        if (!validateLocale(locale, validLocaleCodes, res)) return
         const result = await api.findByID({
           collection: slug,
           id,
           whereClause: access.whereClause,
-          includeDrafts: wantsDrafts && user !== null
+          includeDrafts: params.get('draft') === 'true' && user !== null,
+          locale
         })
         result.match(
           (doc) => doc ? sendApiJson(res, doc as DocumentData) : sendErrorJson(res, 'Not found', 404),
