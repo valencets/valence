@@ -84,8 +84,24 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 **@valencets/telemetry: beacon bodies are capped at 64 KB.** A body over `maxBodyBytes`
 (default `DEFAULT_BEACON_MAX_BYTES`, 64 KB) gets 413; it is the one answer that is not 200.
 
+**@valencets/cms: REST checks `publish_at` instead of dropping it, and a manual publish clears
+it.** `POST` and `PATCH` used to strip `publish_at` from the body without a word. A body that
+carries it is now checked (see Fixes and additions) and answered with 400 when the request cannot
+schedule: on a collection without drafts, with a time that is not in the future or has no time
+zone, with a publish, or on a `PATCH` without `?draft=true`. Leave `publish_at` out of bodies that
+are not meant to schedule. Publishing or unpublishing by hand (REST, admin, bulk, Local API) now
+sets `publish_at` to null, so a stale schedule can no longer publish a document again after it was
+unpublished.
+
 ### Fixes and additions
 
+- cms: drafts can be scheduled over REST and in the admin. `POST /api/:collection?draft=true` and
+  `PATCH /api/:collection/:id?draft=true` accept `publish_at` as an ISO 8601 time with a zone,
+  which must be in the future (a past time would publish within a minute, almost always a time
+  zone mistake); `null` cancels. Whoever passes the route's `create` or `update` access, the same
+  check that lets them publish, may schedule. The admin edit form of a new or draft document has
+  a "Publish at (UTC)" input: Save Draft stores the time, Publish with a time set is refused so a
+  schedule never goes live early by a misclick, and the status badge shows the schedule.
 - valence: `valence dev` and `valence start` publish drafts whose `publish_at` has passed. The cms
   publish scheduler existed but nothing started it, so the date was stored and ignored. It runs
   when a collection has `versions: { drafts: true }`, checks every 60 s, and stops on shutdown;

@@ -228,9 +228,38 @@ A draft with a `publish_at` timestamp is published once that time passes, by
 `startPublishScheduler(pool, cms.collections, intervalMs)`. `valence dev` and `valence start` run it
 for you (every 60 s; `scheduledPublish: { enabled: false }` in `valence.config.ts` turns it off,
 `intervalMs` changes the interval); an app that calls `buildCms` itself starts it and calls
-`stop()` on shutdown. It publishes with one `UPDATE` per collection, so the publish
-hooks do not run and no revision is written. Set `publish_at` through the Local API (`create` or `update` with
-`draft: true`); the REST validators and the admin form do not accept it yet.
+`stop()` on shutdown. It publishes with one `UPDATE` per collection, so the publish hooks do not
+run and no revision is written.
+
+Schedule a draft over REST with `publish_at`, an ISO 8601 time with a zone:
+
+```bash
+curl -X POST 'http://localhost:3000/api/posts?draft=true' \
+  -H 'Content-Type: application/json' -b 'cms_session=...' \
+  -d '{"title": "Launch", "publish_at": "2027-01-31T09:00:00Z"}'
+# Move it, or take a published post back to draft and schedule it:
+#   PATCH /api/posts/:id?draft=true   {"publish_at": "2027-02-01T09:00:00Z"}
+# Cancel the schedule and keep the draft:
+#   PATCH /api/posts/:id              {"publish_at": null}
+```
+
+The rules, the same for REST and the admin:
+
+- Only on collections with `versions: { drafts: true }`; elsewhere `publish_at` gets 400.
+- The time must be in the future. A past time gets 400 rather than publishing on the next
+  check, because it is almost always a time zone slip. To publish now, publish.
+- A schedule needs a draft save: `POST ?draft=true` or `PATCH ?draft=true`. With a publish
+  (`POST` without `?draft=true`, `PATCH ?publish=true`) or a plain `PATCH`, a time gets 400.
+- Publishing or unpublishing by hand clears `publish_at`.
+- Access: the route's `create` (POST) or `update` (PATCH) access decides, the same check that
+  lets a caller publish. There is no separate permission for scheduling.
+
+In the admin, new and draft documents on a drafts collection have a "Publish at (UTC)" input.
+The browser's `datetime-local` input has no time zone, so the admin reads it as UTC and says so.
+Save Draft stores the time and the status badge shows it; Publish with a time set is refused
+(clear the time to publish now); autosave never changes it. A published document shows no
+input: unpublish it first. The Local API (`create` or `update` with `draft: true` and
+`publish_at` in `data`) is trusted and does not run these checks.
 
 ### Auth Endpoints (when `auth: true` collection exists)
 

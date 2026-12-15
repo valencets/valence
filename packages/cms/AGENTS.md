@@ -20,6 +20,7 @@ src/
 │                  # auth-config.ts (auth:true injects email/password fields), auth-routes.ts
 ├── api/           # local-api.ts (programmatic CRUD, shares validation/hooks/access),
 │                  # rest-api.ts (/api/:slug CRUD + bulk), read-body.ts (size-limited), openapi.ts
+│                  # publish-at.ts (who may set publish_at and how: REST + admin share it)
 ├── admin/         # server-rendered admin: layout.ts (shell), list/edit/login/revision/analytics views,
 │                  # field-renderers.ts (FieldConfig → HTML input), form-body.ts (form post → field values),
 │                  # escape.ts (escapeHtml — use it ALWAYS),

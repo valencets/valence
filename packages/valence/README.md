@@ -181,7 +181,7 @@ Open `http://localhost:3000/admin` to sign in with the user from `user:create`. 
 - **Server-rendered admin** at `/admin`. HTML forms, CSRF protection, session auth with Argon2id. Login page with proper error handling.
 - **Rich text editor**. Tiptap-powered editor (ProseMirror) with heading, list, blockquote, link, code, divider, and code block formatting. Slash command menu for block insertion.
 - **Draft versioning**. Enable `versions: { drafts: true }` on a collection for publish/unpublish workflow with revision history and diff view.
-- **Scheduled publish**. `valence dev` and `valence start` publish a draft once its `publish_at` has passed, checking every 60 s. Turn it off with `scheduledPublish: { enabled: false }` in `valence.config.ts` (for example when another process publishes), or set the interval with `scheduledPublish: { intervalMs }` (1000 to 86 400 000, one second to one day).
+- **Scheduled publish**. `valence dev` and `valence start` publish a draft once its `publish_at` has passed, checking every 60 s. Turn it off with `scheduledPublish: { enabled: false }` in `valence.config.ts` (for example when another process publishes), or set the interval with `scheduledPublish: { intervalMs }` (1000 to 86 400 000, one second to one day). Schedule a draft with `publish_at` over REST (`POST ?draft=true`, `PATCH ?draft=true`) or the admin's "Publish at (UTC)" input; the rules are in the cms README under Drafts.
 - **Autosave**. Automatic draft saving with visual indicator via the `<val-autosave>` component.
 - **Live preview**. Split-pane editor with real-time preview iframe, communicating via postMessage protocol.
 - **Bulk operations**. Select multiple documents in list view for bulk delete, publish, or unpublish.
