@@ -296,6 +296,26 @@ describe('generateCreateTableSql() with localization', () => {
     expect(sql).toContain('"stock" INTEGER')
   })
 
+  it('indexes a localized JSONB field for search without casting an empty string to JSONB', () => {
+    // COALESCE(<jsonb>, '') makes Postgres read '' as JSON, so every insert or update failed
+    const posts = collection({
+      slug: 'posts',
+      fields: [
+        field.text({ name: 'title', localized: true }),
+        field.text({ name: 'slug' })
+      ]
+    })
+    const sql = generateCreateTableSql(posts, true)
+    expect(sql).not.toContain('COALESCE(NEW."title", \'\')')
+    expect(sql).toContain('to_tsvector(\'english\', COALESCE(NEW."title", \'{}\'::jsonb))')
+    expect(sql).toContain('to_tsvector(\'english\', COALESCE(NEW."slug", \'\'))')
+  })
+
+  it('keeps the text search expression for localized fields when localization is off', () => {
+    const posts = collection({ slug: 'posts', fields: [field.text({ name: 'title', localized: true })] })
+    expect(generateCreateTableSql(posts)).toContain('to_tsvector(\'english\', COALESCE(NEW."title", \'\'))')
+  })
+
   it('uses normal types when hasLocalization is false even if field has localized: true', () => {
     const posts = collection({
       slug: 'posts',
