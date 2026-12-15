@@ -229,8 +229,30 @@ function renderMultiselect (f: FieldConfig, value: string): string {
   return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input type="hidden" name="${escapeHtml(f.name)}" value=""><select class="form-select" name="${escapeHtml(f.name)}" multiple>${options}</select></label>`
 }
 
+const ARRAY_INDEX_PLACEHOLDER = '__index__'
+
+function parseArrayRows (value: string): Array<{ readonly [key: string]: unknown }> {
+  if (!value) return []
+  const result = safeJsonParseValue(value)
+  if (result.isErr() || !Array.isArray(result.value)) return []
+  return result.value.filter((row): row is { [key: string]: unknown } => row !== null && typeof row === 'object')
+}
+
+// Row inputs are named under the array field so they never post as collection fields; the
+// hidden JSON input is what saves, and array-field-client rewrites it on every edit.
+function renderArrayRow (f: FieldConfig, index: string, row: { readonly [key: string]: unknown }): string {
+  const children = 'fields' in f ? f.fields : []
+  const inputs = children.map(child =>
+    renderFieldInput({ ...child, name: `${f.name}[${index}][${child.name}]` }, toFormValue(row[child.name]))
+  ).join('')
+  return `<fieldset class="array-row" data-array-index="${escapeHtml(index)}">${inputs}<button type="button" class="array-remove">Remove</button></fieldset>`
+}
+
 function renderArrayField (f: FieldConfig, value: string): string {
-  return `<div class="array-field"><label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span></label><input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"><div class="array-rows" data-field="${escapeHtml(f.name)}"></div><button type="button" class="array-add" data-field="${escapeHtml(f.name)}">+ Add row</button></div>`
+  const rows = parseArrayRows(value).map((row, i) => renderArrayRow(f, String(i), row)).join('')
+  // A <template> is not part of the form, so the blank row is neither posted nor validated
+  const blank = renderArrayRow(f, ARRAY_INDEX_PLACEHOLDER, {})
+  return `<div class="array-field" data-field="${escapeHtml(f.name)}"><label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span></label><input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"><div class="array-rows" data-field="${escapeHtml(f.name)}">${rows}</div><template class="array-row-template">${blank}</template><button type="button" class="array-add" data-field="${escapeHtml(f.name)}">+ Add row</button></div>`
 }
 
 interface BlockValue {

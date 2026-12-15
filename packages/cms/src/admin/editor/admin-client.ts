@@ -4,6 +4,7 @@ import overrideCss from '../styles/km-overrides.css'
 import { initBlocksFields } from './blocks-client.js'
 import { initMediaUploads } from './media-upload-client.js'
 import { initListControls } from './list-controls-client.js'
+import { initArrayFields } from './array-field-client.js'
 
 // Kinetic Monolith: set dark theme + overrides BEFORE registering components
 // so elements adopt the correct sheet on first connect
@@ -24,6 +25,7 @@ if (document.querySelector('.richtext-editor')) {
   ResultAsync.fromPromise(loadAndInitEditors(), () => undefined)
 }
 initBlocksFields()
+initArrayFields(document)
 
 // Login form reactive bindings — lazy-load to keep first-flight bundle small
 const loginForm = document.querySelector<HTMLFormElement>('form[action="/admin/login"]')
