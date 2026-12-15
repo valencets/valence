@@ -110,6 +110,24 @@ describe('draft documents (#376)', () => {
     expect(edit.text).toContain('Admin draft')
   })
 
+  // The edit form never posts _status; a rejected save used to show a published
+  // document as a Draft, without its Unpublish button.
+  it('a rejected admin edit of a published post still shows it as published', async () => {
+    const id = await createDraft('Live post')
+    const published = await app.cms.api.update({ collection: 'posts', id, data: {}, publish: true })
+    expect(published.isOk()).toBe(true)
+
+    const res = await request
+      .post(`/admin/posts/${id}/edit`)
+      .type('form')
+      .send({ _csrf: 'not-a-token', title: 'Changed' })
+
+    expect(res.status).toBe(403)
+    expect(res.text).toContain('status-badge status-published')
+    expect(res.text).not.toContain('status-badge status-draft')
+    expect(res.text).toContain(`/admin/posts/${id}/unpublish`)
+  })
+
   it('public REST reads by ID still hide drafts', async () => {
     const id = await createDraft('Hidden')
 
