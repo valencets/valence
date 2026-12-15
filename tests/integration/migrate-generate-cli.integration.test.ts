@@ -200,5 +200,12 @@ describe.skipIf(!isTestPostgresRunning())('valence migrate:generate with localiz
     const [enDoc] = (await (await list('en')).json() as { docs: Array<{ title: unknown }> }).docs
     expect(enDoc?.title).toBe('Hello')
     expect((await list('fr')).status).toBe(400)
+
+    // One document by id takes ?locale the same way.
+    const one = async (locale: string): Promise<Response> => await fetch(`http://127.0.0.1:${port}/api/pages/00000000-0000-4000-8000-000000000001?locale=${locale}`)
+    const esOne = await (await one('es')).json() as { title: unknown, summary: unknown }
+    expect(esOne.title).toBe('Hola')
+    expect(esOne.summary).toBe('First page')
+    expect((await one('fr')).status).toBe(400)
   }, 60_000)
 })
