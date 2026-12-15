@@ -287,10 +287,16 @@ For a collection with localized fields the admin works in one locale at a time, 
 `?locale=` (an unknown code falls back to the default): the list has a locale selector and shows
 each value in that locale, falling back to the default locale; the edit form has locale tabs and
 saves only that locale's values, leaving the other translations alone. The Local API does the
-same with `locale` on `find`, `create` and `update`, and the REST API with `?locale=`.
+same with `locale` on `find`, `findByID`, `create` and `update`, and the REST API with `?locale=`.
 
-`valence.config.ts` has no `localization` option yet; this works when you call `buildCms`
-yourself.
+In a valence app, put the same `localization` block in `valence.config.ts`; `valence dev` and
+`valence start` pass it to `buildCms`, and `valence migrate:generate` writes the JSONB columns.
+
+`generateSchemaSyncSql(collections, existingTables, { defaultLocale })` is what that command
+uses: given the columns already in the database (table to column to `data_type`), it returns the
+SQL that creates missing tables, adds missing columns, and turns localized text columns into
+JSONB, keeping each value under the default locale. It never drops or retypes anything else;
+such differences come back in `notes`.
 
 ### Auth Protection
 

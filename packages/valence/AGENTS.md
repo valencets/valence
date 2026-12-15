@@ -7,7 +7,8 @@ telemetry, graphql, core, db together for a user project. Repo-wide rules: root 
 
 ```
 src/
-├── cli.ts               # command dispatch: init/dev/start/migrate/build/user:create/learn/telemetry:aggregate
+├── cli.ts               # command dispatch: init/dev/start/migrate/migrate:generate/build/user:create/learn/telemetry:aggregate
+├── migrate-generate.ts  # migrate:generate: read the DB's columns, plan with cms generateSchemaSyncSql, write NNN-<name>.sql
 │                        # runDev (~line 508) and runStart (~line 872) contain the HTTP request pipeline
 ├── define-config.ts     # ValenceConfig/ResolvedValenceConfig + Zod validation; functions (routes, onServer,
 │                        # store mutations) are extracted before validation and re-attached after

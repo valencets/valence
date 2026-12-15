@@ -131,6 +131,24 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   seeds every database it migrates, mints `CMS_SECRET` with `crypto.randomBytes` and builds
   cleanly; `--help` works per command; `user:create` takes piped answers and hides the password;
   `valence migrate` names the database it targets.
+- valence: `localization` in `valence.config.ts`. It was dropped without a word, so a valence app
+  could not turn on the localized admin and API. `defineConfig` now validates it (at least one
+  locale, `defaultLocale` among them, language-tag codes) and `valence dev` and `valence start`
+  pass it to `buildCms`.
+- valence: `valence migrate:generate [name]` writes `migrations/NNN-<name>.sql` from the
+  difference between `valence.config.ts` and the database: new tables (referenced ones first),
+  new columns with their indexes and foreign keys, and with localization, localized columns
+  turned into JSONB with the existing text kept under the default locale. Until now every
+  migration after `001-init.sql` had to be written by hand, so a new collection had no table.
+  It never drops a column, refuses while a migration file is unapplied, and writes nothing when
+  the database matches.
+- valence: `valence init`'s `001-init.sql` creates the `search_vector` column, index and trigger
+  for `posts` and `users`, so `?search=` works on a new project. Existing projects: run
+  `valence migrate:generate add-search` and `valence migrate` to add them.
+- cms: `generateSchemaSyncSql` is the planner behind `migrate:generate`. Hidden fields (an auth
+  collection's `password_hash`) are no longer put in the search index by the migration generator.
+- cms: `GET /api/<slug>/:id?locale=es` reads that locale, as the list route does; it returned the
+  raw JSONB object and took any locale code. `findByID` takes `locale`.
 
 ### Known gaps
 

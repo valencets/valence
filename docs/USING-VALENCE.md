@@ -50,7 +50,7 @@ Like `migrate`, it writes to the dev database unless `NODE_ENV=production`, so c
 | Command | Database it uses |
 |---|---|
 | `valence dev` | `DB_NAME_DEV` if set, otherwise `<DB_NAME>_dev` (created if missing) |
-| `valence migrate`, `valence user:create`, `valence telemetry:aggregate` | the dev database, or `DB_NAME` when `NODE_ENV=production` |
+| `valence migrate`, `valence migrate:generate`, `valence user:create`, `valence telemetry:aggregate` | the dev database, or `DB_NAME` when `NODE_ENV=production` |
 | `valence start` | `DB_NAME` (`start` sets `NODE_ENV=production` if it is unset) |
 
 `valence migrate` prints the database it is about to migrate.
@@ -63,13 +63,29 @@ The CLI reads the connection from `.env` (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_U
 npm run dev        # dev server with config watching and codegen
 npm run migrate    # apply new files in migrations/ to the dev database
 npm run build      # type-check the project with tsc
+npx valence migrate:generate add-tags   # write the migration for config changes
 ```
+
+- **Schema changes**: after adding a collection or a field to `valence.config.ts`, run `npx valence migrate:generate <name>`. It compares the config with the dev database and writes `migrations/NNN-<name>.sql`: new tables, new columns with their indexes and foreign keys, and (with localization) localized columns turned into JSONB. Review the file, then `npm run migrate`. It never drops or retypes a column on its own; it prints a note instead. It refuses to run while a file in `migrations/` is not applied yet, and writes nothing when the database already matches.
 
 - **Content**: `/admin`. Collections come from `valence.config.ts`; each one gets admin pages, `/api/<slug>` REST routes, and generated types in `src/`.
 - **Pages**: `src/pages/<name>/ui/index.html` is served at `/<name>`, `src/pages/home/ui/index.html` at `/`, and `detail.html` at `/<name>/<id>`. Files in `public/` are served as they are.
 - **Scripts on pages**: every response carries a Content-Security-Policy with `script-src 'self'`, so inline `<script>` blocks do not run. Put scripts in `public/js/` and load them with `<script type="module" src="/js/...">`, the way the scaffolded pages do.
 - **Who can read what**: by default every `/api/<slug>` route needs a signed-in user. The scaffolded `posts` collection has `access.read` returning only published posts, which is what lets visitors see them. Copy that pattern for other public collections.
 - **List responses** are a page envelope: `{ docs, totalDocs, page, totalPages, limit, hasNextPage, hasPrevPage }`. System columns are snake_case (`created_at`, `updated_at`); your fields keep their config names.
+
+## Localization
+
+Add a `localization` block to `valence.config.ts` and mark fields `localized: true`:
+
+```ts
+localization: {
+  defaultLocale: 'en',
+  locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
+},
+```
+
+Then run `npx valence migrate:generate localize` and `npm run migrate`. Each localized field becomes a JSONB column holding one value per locale (`{ "en": "Hello", "es": "Hola" }`); an existing text value is kept as the default locale's. The admin gets a locale selector and per-locale edit tabs, and the REST API reads and writes one locale with `?locale=es` on lists, single documents, `POST` and `PATCH`. Reads fall back to the default locale where a translation is missing. Locale codes are language tags such as `en` or `pt-BR`.
 
 ## Production
 
@@ -81,6 +97,8 @@ npm run build      # type-check the project with tsc
 `valence start` runs pending migrations on start, bundles `src/app/client.ts` if it exists, and listens on `PORT`.
 
 ## Known gaps
+
+- `localization.fallback` is accepted but not read: reads always fall back to the default locale.
 
 - `admin.pathPrefix` and `server.host` in `valence.config.ts` are accepted but ignored: the admin is always at `/admin` and the server listens on all interfaces (issue #396).
 - `graphql: true` is accepted but ignored: `valence dev` and `valence start` mount no `/graphql` route. `@valencets/graphql` can build one, but its resolvers do not apply collection `access` rules, so do not expose it publicly as is.

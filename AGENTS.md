@@ -18,7 +18,7 @@ pnpm monorepo (`packages/*`), TypeScript strict, ESM only (`"type": "module"`, i
 
 | Package | npm name | Role |
 |---|---|---|
-| `packages/valence` | `@valencets/valence` | CLI (`init/dev/start/migrate/build/user:create/learn`), dev+prod HTTP server, config loader, codegen, esbuild client bundling, store wiring/session identity |
+| `packages/valence` | `@valencets/valence` | CLI (`init/dev/start/migrate/migrate:generate/build/user:create/learn`), dev+prod HTTP server, config loader, codegen, esbuild client bundling, store wiring/session identity |
 | `packages/cms` | `@valencets/cms` | Schema engine: `collection()`/`field.*`/`global()`, query builder, migration generator, REST + Local API, admin panel (server-rendered HTML strings), auth (Argon2id + sessions + CSRF), media/Sharp |
 | `packages/store` | `@valencets/store` | Schema-driven shared state: scopes (`page/session/user/global`), mutations with optimistic rebase, SSE broadcast, fragment mode, declarative `data-*` binding, postgres persistence |
 | `packages/core` | `@valencets/core` | Client router (pushState, prefetch, page cache, view transitions, server islands) + server primitives (route matcher, security headers, CSRF, static files, rate limit, middleware) + client telemetry engine (ring buffer, delegation, sendBeacon) |
