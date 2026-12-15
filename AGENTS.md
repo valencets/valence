@@ -75,7 +75,8 @@ Wiring happens at the top, in `valence`.
 
 - Passwords: Argon2id (`cms/src/auth/password.ts`). Sessions: UUID in `cms_sessions`, expiry +
   soft-delete checked on every validation; cookie `httpOnly; SameSite=Lax; Secure` (Secure derived from transport).
-- CSRF: double-submit token, timing-safe compare (`core/src/server/csrf.ts`), on all admin forms.
+- CSRF: on all admin forms, single-use tokens bound to the session that loaded the page (login-page
+  tokens only for login; `cms/src/admin/csrf-store.ts`), timing-safe compare (`core/src/server/csrf.ts`).
 - Anonymous store sessions: HMAC-SHA256 signed `id.sig` tokens over `CMS_SECRET`, verified timing-safely
   (`valence/src/store-session.ts`). Forged ids → 401. User-scoped stores require a validated CMS session (else 403).
 - SQL: parameterized everywhere via `safeQuery` (`cms/src/db/safe-query.ts`); identifiers pass

@@ -115,6 +115,12 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   an autosave had run, the next autosave and the editor's Save Draft or Publish answered 403
   "invalid CSRF token". Autosave now checks the token without using it; the form submit still
   does.
+- cms: admin CSRF tokens belong to the session that loaded the page. Before, any live token
+  authorized any admin POST in any session, and the login page handed tokens to anyone, so a
+  token from `GET /admin/login` could delete a post. Login-page tokens now work only on the login
+  form, a token from another session is refused, and both pools are capped (1,000 login tokens;
+  100 per session, 1,000 sessions). An admin page left open across a logout and a new sign-in
+  must be reloaded before it can save.
 - cms: uploading from a media field in the admin works (#390): the client sends the raw file
   with `X-Filename`, the field keeps the new document's id, and a required media field that
   already has a value no longer asks for the file again.

@@ -45,7 +45,7 @@ src/
   `PAYLOAD_TOO_LARGE`; answer it with `bodyErrorStatus(error)` (413, else 400). REST and login use
   `sendBodyErrorJson` from `api/http-utils.ts`. Never `throw`/reject out of a body read.
 - **Auth:** media upload requires a validated `cms_session`; media serve is deliberately public.
-  Session cookies: `httpOnly; SameSite=Lax; Secure` (Secure follows transport). CSRF token on all admin forms.
+  Session cookies: `httpOnly; SameSite=Lax; Secure` (Secure follows transport). CSRF token on all admin forms, bound to the session (`admin/csrf-store.ts`).
 - Admin views are plain HTML strings — no template engine, no client framework. Interactivity comes from
   `@valencets/ui` components and `@valencets/reactive` signals.
 - The admin CSP allows scripts by nonce only, so inline `on*` attributes never run. Render a class or

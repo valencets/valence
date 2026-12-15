@@ -408,8 +408,11 @@ Login endpoint rate-limited to 5 attempts per email per 15 minutes. Returns `429
 Admin form POST handlers are protected with one-time CSRF tokens:
 - GET renders a hidden `_csrf` field in the form
 - POST validates the token (constant-time comparison)
+- Each token belongs to the session (`cms_session` cookie) that loaded the page; another session's token is refused
+- Login-page tokens are accepted only by the login form
 - Tokens expire after 1 hour
-- Each token is consumed on use
+- Each token is consumed on use, except by autosave, which reuses the edit form's token until the form is submitted
+- At most 1,000 login-page tokens, and 100 tokens for each of 1,000 sessions, are kept; the oldest go first
 
 ## Access Control
 
@@ -517,7 +520,7 @@ result.match(
 
 - **SQL injection** — All queries use parameterized values via `sql.unsafe()`. Identifiers validated against `[a-zA-Z][a-zA-Z0-9_-]*` regex and checked against collection schema before interpolation.
 - **XSS** — All HTML output uses `escapeHtml()` (escapes `& < > " '`). No raw interpolation.
-- **CSRF** — One-time tokens with constant-time validation and 1-hour TTL on admin forms. REST API requires `Content-Type: application/json`.
+- **CSRF** — One-time, session-bound tokens with constant-time validation and 1-hour TTL on admin forms. REST API requires `Content-Type: application/json`.
 - **Path traversal** — Media filenames validated against `[a-zA-Z0-9][a-zA-Z0-9._-]*`, resolved paths checked with `startsWith(uploadDir)`.
 - **Auth** — Argon2id hashing, `HttpOnly; SameSite=Lax; Secure` cookies, rate limiting on login.
 - **Input validation** — Zod schemas enforced on REST POST/PATCH and admin form POST.
