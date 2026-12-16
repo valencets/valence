@@ -171,6 +171,20 @@ the admin, an optional select now has a "None" choice, chosen when nothing is st
 browser picked the first option and saving the form stored it. To keep a value when a client
 leaves a field empty, leave the key out of the body.
 
+**@valencets/cms: a field's `defaultValue` is now applied on create.** It was declared and
+documented but read by nothing: a create that left the field out stored `NULL` (or failed the
+`NOT NULL` of a required column), and the admin new form started empty. Now a create through the
+Local API, REST, GraphQL or the admin fills each field it leaves out (key absent or `undefined`)
+with its default, before `beforeValidate` hooks and validation, so a required field with a
+default may be left out. A value you send wins, `null` and `''` included: they keep the blank
+meaning above (no value on an optional field, `<field>: Required` on a required one). Updates
+never fill defaults. The admin new form starts each input on its default. In GraphQL a required
+field with a default is no longer non-null in the input type, and in OpenAPI it is no longer in
+the input schema's `required` list and carries `default`. Fields inside row, tabs and collapsible
+are filled; children of group, array and blocks, and password fields, are not. A create that used
+to leave such a field `NULL` now stores the default (for example `valence init`'s `users.role`
+becomes `editor`); pass `null` to keep the old result.
+
 ### Fixes and additions
 
 - cms: a localized number, boolean or date read with a locale keeps its type. `?locale=es&sort=rank`
@@ -322,6 +336,9 @@ leaves a field empty, leave the key out of the body.
 
 ### Known gaps
 
+- cms: `defaultValue` is applied by the application, not the database: the generated DDL has no
+  `DEFAULT`, so rows inserted with raw SQL, and existing rows when a column is added, get `NULL`.
+  Defaults inside group, array and blocks fields are not filled.
 - plugin-nested-docs: deleting a page leaves its children pointing at it. Their stored trail
   keeps it until the child is saved again, which drops it from the trail but keeps the parent id.
   Whether a delete should move children to the root, be refused, or stay as it is is open.

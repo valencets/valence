@@ -121,6 +121,8 @@ const pages = collection({
 
 All fields share base options: `name` (required), `required`, `unique`, `index`, `defaultValue`, `hidden`, `localized`, `label`.
 
+`defaultValue` fills a field that a create (Local API, REST, GraphQL, admin) leaves out, before validation, and starts the admin new form on it. A value you send wins, `null` and `''` included; updates never fill defaults. It applies to top-level fields and those inside row, tabs and collapsible, not to group, array or block children or passwords, and it is not written into the table DDL.
+
 ### Globals
 
 Singleton documents (site settings, navigation, footer). One row per global.
