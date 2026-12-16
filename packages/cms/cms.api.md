@@ -666,6 +666,7 @@ export interface HookArgs {
     readonly collection?: string | undefined;
     // (undocumented)
     readonly data: HookData;
+    readonly db?: HookDb | undefined;
     // (undocumented)
     readonly id?: string | undefined;
 }
@@ -673,11 +674,25 @@ export interface HookArgs {
 // @public (undocumented)
 export interface HookData {
     // (undocumented)
-    readonly [key: string]: string | number | boolean | null | readonly string[] | readonly number[] | undefined;
+    readonly [key: string]: HookValue;
+}
+
+// @public
+export interface HookDb {
+    find(collection: string, where: {
+        readonly [field: string]: SqlValue;
+    }): ResultAsync<DocumentRow[], CmsError>;
+    findByID(collection: string, id: string): ResultAsync<DocumentRow | null, CmsError>;
+    update(collection: string, id: string, data: HookData): ResultAsync<DocumentRow, CmsError>;
 }
 
 // @public (undocumented)
 export type HookFunction = (args: HookArgs) => HookData | undefined | Promise<HookData | undefined>;
+
+// @public
+export type HookValue = string | number | boolean | null | undefined | readonly HookValue[] | {
+    readonly [key: string]: HookValue;
+};
 
 // @public (undocumented)
 export interface ImageSize {
@@ -1016,7 +1031,7 @@ export interface RowFieldConfig extends FieldBaseConfig {
 }
 
 // @public (undocumented)
-export function runFieldHooks(hookName: 'beforeValidate' | 'beforeChange' | 'afterChange' | 'afterRead', fields: readonly FieldConfig[], data: HookData, id?: string, collection?: string): ResultAsync<HookData, CmsError>;
+export function runFieldHooks(hookName: 'beforeValidate' | 'beforeChange' | 'afterChange' | 'afterRead', fields: readonly FieldConfig[], data: HookData, id?: string, collection?: string, db?: HookDb): ResultAsync<HookData, CmsError>;
 
 // @public (undocumented)
 export function runHooks(hooks: readonly HookFunction[], args: HookArgs): ResultAsync<HookData, CmsError>;

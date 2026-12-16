@@ -23,8 +23,11 @@ export interface HookData {
  * Writes through this handle run no hooks, so a hook can use it without calling itself.
  */
 export interface HookDb {
+  /** One row by id, or null. */
   findByID (collection: string, id: string): ResultAsync<DocumentRow | null, CmsError>
+  /** Every row whose fields equal the given values. */
   find (collection: string, where: { readonly [field: string]: SqlValue }): ResultAsync<DocumentRow[], CmsError>
+  /** Writes the given columns of one row and returns it. */
   update (collection: string, id: string, data: HookData): ResultAsync<DocumentRow, CmsError>
 }
 
