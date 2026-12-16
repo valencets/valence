@@ -95,6 +95,9 @@ unpublished.
 
 ### Fixes and additions
 
+- cms: admin Save Draft on a post whose schedule has passed (with `scheduledPublish` off, or
+  before the next check) no longer fails with "publish_at must be in the future". The form sends
+  the stored time back on every save; that unchanged time is now kept as it is.
 - cms: drafts can be scheduled over REST and in the admin. `POST /api/:collection?draft=true` and
   `PATCH /api/:collection/:id?draft=true` accept `publish_at` as an ISO 8601 time with a zone,
   which must be in the future (a past time would publish within a minute, almost always a time

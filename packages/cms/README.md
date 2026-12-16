@@ -247,7 +247,9 @@ The rules, the same for REST and the admin:
 
 - Only on collections with `versions: { drafts: true }`; elsewhere `publish_at` gets 400.
 - The time must be in the future. A past time gets 400 rather than publishing on the next
-  check, because it is almost always a time zone slip. To publish now, publish.
+  check, because it is almost always a time zone slip. To publish now, publish. In the admin,
+  the stored time sent back unchanged (to the minute) is kept even after it has passed, so
+  Save Draft keeps working on a post the scheduler has not published yet.
 - A schedule needs a draft save: `POST ?draft=true` or `PATCH ?draft=true`. With a publish
   (`POST` without `?draft=true`, `PATCH ?publish=true`) or a plain `PATCH`, a time gets 400.
 - Publishing or unpublishing by hand clears `publish_at`.
