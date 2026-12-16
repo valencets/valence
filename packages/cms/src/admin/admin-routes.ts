@@ -40,6 +40,7 @@ import { decodeAdminForm, toFormSnapshot } from './form-body.js'
 import type { AdminFormData, AdminFormValue } from './form-body.js'
 import { resolvePublishAt, publishAtFromAdminInput } from '../api/publish-at.js'
 import type { PublishAtError, ScheduleIntent } from '../api/publish-at.js'
+import { runBeforeValidate } from '../hooks/before-validate.js'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { generateNonce, setSecurityHeaders, CSP_NONCE_PLACEHOLDER } from '@valencets/core/server'
@@ -621,8 +622,15 @@ export function createAdminRoutes (
           return
         }
         const { publish_at: rawPublishAt, ...fields } = data
-        const zodSchema = generateConditionalSchema(col.fields, toFormSnapshot(data))
-        const validation = zodSchema.safeParse(fields)
+        const hooked = await runBeforeValidate(col, fields)
+        if (hooked.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${hooked.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const zodSchema = generateConditionalSchema(col.fields, toFormSnapshot(hooked.value))
+        const validation = zodSchema.safeParse(hooked.value)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken(req)
@@ -639,7 +647,7 @@ export function createAdminRoutes (
           return
         }
         const createData = withSchedule(stripUndefined(validation.data as DocumentData), schedule.value)
-        const result = await api.create({ collection: col.slug, data: createData, draft: isDraft, locale })
+        const result = await api.create({ collection: col.slug, data: createData, draft: isDraft, locale, skipBeforeValidate: true })
         result.match(
           () => {
             setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} created successfully` })
@@ -833,8 +841,15 @@ export function createAdminRoutes (
           return
         }
         const { publish_at: rawPublishAt, ...fields } = data
-        const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(data))
-        const validation = zodSchema.safeParse(fields)
+        const hooked = await runBeforeValidate(col, fields, id)
+        if (hooked.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${hooked.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(hooked.value))
+        const validation = zodSchema.safeParse(hooked.value)
         if (!validation.success) {
           const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken(req)
@@ -850,7 +865,7 @@ export function createAdminRoutes (
           sendHtml(res, html, 400)
           return
         }
-        const result = await api.update({ collection: col.slug, id, data: write.value.data, publish: shouldPublish || undefined, draft: write.value.draft, locale })
+        const result = await api.update({ collection: col.slug, id, data: write.value.data, publish: shouldPublish || undefined, draft: write.value.draft, locale, skipBeforeValidate: true })
         if (result.isErr()) {
           const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
@@ -935,12 +950,18 @@ export function createAdminRoutes (
           }
           // Autosave saves content only; the schedule changes through Save Draft and its checks.
           const { _csrf, publish_at: _publishAt, ...data } = formData
-          const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(data))
-          const validation = zodSchema.safeParse(data)
+          const hooked = await runBeforeValidate(col, data, id)
+          if (hooked.isErr()) {
+            res.writeHead(400)
+            res.end(JSON.stringify({ success: false, error: hooked.error.message }))
+            return
+          }
+          const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(hooked.value))
+          const validation = zodSchema.safeParse(hooked.value)
           const saveData = validation.success
             ? stripUndefined(validation.data as DocumentData)
-            : stripUndefined(data as DocumentData)
-          const result = await api.update({ collection: col.slug, id, data: saveData, locale: requestLocale(req, col) })
+            : stripUndefined(hooked.value as DocumentData)
+          const result = await api.update({ collection: col.slug, id, data: saveData, locale: requestLocale(req, col), skipBeforeValidate: true })
           result.match(
             () => {
               const savedAt = new Date().toISOString()

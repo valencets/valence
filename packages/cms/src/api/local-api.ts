@@ -16,6 +16,7 @@ import { isValidIdentifier } from '../db/sql-sanitize.js'
 import { safeQuery } from '../db/safe-query.js'
 import { runHooks } from '../hooks/hook-runner.js'
 import { runFieldHooks } from '../hooks/field-hook-runner.js'
+import { runBeforeValidate } from '../hooks/before-validate.js'
 
 export interface FindArgs {
   readonly collection: string
@@ -46,6 +47,8 @@ interface CreateArgs {
   readonly data: DocumentData
   readonly draft?: boolean | undefined
   readonly locale?: string | undefined
+  /** The caller already ran the collection's `beforeValidate` hooks on `data` (the REST API and the admin do, before they validate). */
+  readonly skipBeforeValidate?: boolean | undefined
 }
 
 interface UpdateArgs {
@@ -55,6 +58,8 @@ interface UpdateArgs {
   readonly publish?: boolean | undefined
   readonly draft?: boolean | undefined
   readonly locale?: string | undefined
+  /** The caller already ran the collection's `beforeValidate` hooks on `data` (the REST API and the admin do, before they validate). */
+  readonly skipBeforeValidate?: boolean | undefined
 }
 
 interface DeleteArgs {
@@ -133,12 +138,6 @@ interface WriteHookContext {
   readonly col: CollectionConfig
   readonly id: string | undefined
   readonly db?: HookDb | undefined
-}
-
-// Fields first, then the collection: a collection hook sees the values its fields cleaned up.
-function runBeforeValidate (ctx: WriteHookContext, data: HookData): ResultAsync<HookData, CmsError> {
-  return runFieldHooks('beforeValidate', ctx.col.fields, data, ctx.id, ctx.col.slug)
-    .andThen((fieldData) => runHookList(ctx.col.hooks?.beforeValidate, { data: fieldData, id: ctx.id, collection: ctx.col.slug }))
 }
 
 // The collection, then its fields, so a field hook has the last word on its own value.
@@ -446,7 +445,8 @@ export function createLocalApi (
           mapTxError
         )
 
-      return runBeforeValidate({ col: col.value, id: undefined }, data)
+      if (args.skipBeforeValidate === true) return executeCreate(data)
+      return runBeforeValidate(col.value, data)
         .andThen((validatedData) => executeCreate(validatedData as DocumentData))
     },
 
@@ -494,7 +494,8 @@ export function createLocalApi (
           mapTxError
         )
 
-      return runBeforeValidate({ col: col.value, id: args.id }, data)
+      if (args.skipBeforeValidate === true) return executeUpdate(data)
+      return runBeforeValidate(col.value, data, args.id)
         .andThen((validatedData) => executeUpdate(validatedData as DocumentData))
     },
 

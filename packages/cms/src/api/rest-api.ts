@@ -17,6 +17,8 @@ import { validateSession } from '../auth/session.js'
 import { resolveAccess } from '../access/access-resolver.js'
 import { resolvePublishAt } from './publish-at.js'
 import type { ScheduleIntent } from './publish-at.js'
+import { runBeforeValidate } from '../hooks/before-validate.js'
+import type { HookData } from '../hooks/hook-types.js'
 
 export type RestRouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: Record<string, string>) => Promise<void>
 
@@ -197,6 +199,27 @@ function validateLocale (
   return true
 }
 
+/**
+ * Runs beforeValidate on the body so validation sees what the hooks made of it (a hook may fill a
+ * required field). Answers 400 with the hook's message and returns null when a hook fails.
+ */
+async function runBeforeValidateOrReply (
+  col: CollectionConfig,
+  body: unknown,
+  res: ServerResponse,
+  id?: string
+): Promise<HookData | null> {
+  // Hooks expect an object; anything else is refused here as validation would refuse it.
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    sendErrorJson(res, 'Validation failed: request body must be a JSON object', 400)
+    return null
+  }
+  const result = await runBeforeValidate(col, body as HookData, id)
+  if (result.isOk()) return result.value
+  sendErrorJson(res, result.error.message, 400)
+  return null
+}
+
 async function authenticateRequest (req: IncomingMessage, pool: DbPool): Promise<AuthenticatedUser | null> {
   const cookieHeader = req.headers.cookie ?? ''
   const sessionId = parseCookie(cookieHeader, 'cms_session')
@@ -339,13 +362,15 @@ export function createRestRoutes (
         const schedule = scheduleOrReject(isVersioned, isDraft ? 'draft' : 'publish', split.publishAt, res)
         if (!schedule.ok) return
         const schema = isDraft && safeDraftSchema !== undefined ? safeDraftSchema : safeZodSchema
-        const validation = schema.safeParse(split.body)
+        const hooked = await runBeforeValidateOrReply(col, split.body, res)
+        if (hooked === null) return
+        const validation = schema.safeParse(hooked)
         if (!validation.success) {
           const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
           sendErrorJson(res, `Validation failed: ${issues}`, 400)
           return
         }
-        const result = await api.create({ collection: slug, data: withPublishAt(validation.data as DocumentData, schedule.value), draft: isDraft, locale })
+        const result = await api.create({ collection: slug, data: withPublishAt(validation.data as DocumentData, schedule.value), draft: isDraft, locale, skipBeforeValidate: true })
         result.match(
           (doc) => sendApiJson(res, doc as DocumentData, 201),
           (err) => sendErrorJson(res, err.message, 400)
@@ -398,7 +423,9 @@ export function createRestRoutes (
         const split = splitPublishAt(parseResult.value)
         const schedule = scheduleOrReject(isVersioned, intent, split.publishAt, res)
         if (!schedule.ok) return
-        const validation = safePatchSchema.safeParse(split.body)
+        const hooked = await runBeforeValidateOrReply(col, split.body, res, id)
+        if (hooked === null) return
+        const validation = safePatchSchema.safeParse(hooked)
         if (!validation.success) {
           const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
           sendErrorJson(res, `Validation failed: ${issues}`, 400)
@@ -410,7 +437,8 @@ export function createRestRoutes (
           data: withPublishAt(validation.data as DocumentData, schedule.value),
           draft: isDraft,
           publish: isPublish,
-          locale
+          locale,
+          skipBeforeValidate: true
         })
         result.match(
           (doc) => sendApiJson(res, doc as DocumentData),

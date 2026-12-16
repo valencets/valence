@@ -99,7 +99,7 @@ export type {
   FieldAccess
 } from './access/index.js'
 
-export { runHooks, runFieldHooks } from './hooks/index.js'
+export { runHooks, runFieldHooks, runBeforeValidate } from './hooks/index.js'
 export type {
   HookFunction,
   HookArgs,
