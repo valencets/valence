@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { okAsync } from '@valencets/resultkit'
+import { okAsync, ResultAsync } from '@valencets/resultkit'
 import type { CollectionConfig } from '@valencets/cms'
 import type { UserConfig } from '../config-loader.js'
 
@@ -15,6 +15,9 @@ import type { UserConfig } from '../config-loader.js'
 const order: string[] = []
 const startedWith: number[] = []
 let userConfig: UserConfig | null = null
+// During a database outage the scheduler's last query keeps the pool busy until its connect
+// timeout, so closing the pool hangs for seconds
+let closeHangs = false
 
 vi.mock('../config-loader.js', () => ({
   registerTsxLoader: vi.fn(async () => {}),
@@ -39,6 +42,7 @@ vi.mock('@valencets/db', async (importOriginal) => {
     createPool: vi.fn(() => ({ sql: Object.assign(async () => [], { unsafe, begin: async () => [], end: async () => {} }) })),
     closePool: vi.fn(() => {
       order.push('closePool')
+      if (closeHangs) return ResultAsync.fromSafePromise(new Promise<undefined>(() => {}))
       return okAsync(undefined)
     })
   }
@@ -94,6 +98,7 @@ let exited: Array<number | undefined> = []
 let signalListeners: Map<string, Function[]>
 
 beforeEach(async () => {
+  closeHangs = false
   order.length = 0
   startedWith.length = 0
   exited = []
@@ -175,5 +180,18 @@ describe.each(commands)('valence $name — scheduled publish', ({ name, signal }
     const tail = order.slice(order.indexOf('start'))
     expect(tail).toContain('stop')
     expect(tail.indexOf('stop')).toBeLessThan(tail.lastIndexOf('closePool'))
+  }, 30_000)
+
+  it('exits within a few seconds when closing the pool hangs', async () => {
+    userConfig = configWith([posts(true)])
+    await boot()
+    closeHangs = true
+    const started = Date.now()
+    process.emit(signal)
+    for (let i = 0; i < 80 && exited.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    expect(exited).toEqual([0])
+    expect(Date.now() - started).toBeLessThan(4_000)
   }, 30_000)
 })
