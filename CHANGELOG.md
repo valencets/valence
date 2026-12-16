@@ -134,12 +134,20 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 - cms: saving a document in the admin waits for its revision; when the revision cannot be
   written the document is still saved and the toast says the history has a gap.
 - cms: `startPublishScheduler` logs the collection and the database error when a scheduled
-  publish fails; it used to drop the error and leave the document a draft with no trace.
+  publish fails; it used to drop the error and leave the document a draft with no trace. A
+  lasting failure is logged once, again only when the error changes, and a line says when the
+  collection works again.
+- cms: autosave no longer writes into a published document. A draft and its published
+  document share one row, so every autosave of a published post went straight to the public
+  site. The edit view shows autosave on drafts only, and the autosave route answers `409`
+  without writing when the stored document is published.
 - cms: an edit the admin rejects (invalid CSRF token, failed validation, a failed save)
   re-renders with the document's stored status, so a published document keeps its Published
   badge and Unpublish button instead of showing as a Draft.
-- cms: when `@valencets/ui` fails to load or register in the admin, the console says why and
-  the page shows a message; the hidden admin controls used to stay blank with no word.
+- cms: when the admin's scripts fail to load (`admin-client.js`, its shared chunk or the
+  lazy `@valencets/ui` chunk) or the components fail to register, the console says why and the
+  page shows a message; the hidden admin controls used to stay blank with no word. An error
+  thrown while `admin-client.js` runs, after it loaded, is not covered.
 - core: a link click whose client-side navigation fails (error status, a response without the
   fragment header, no container to swap into) loads the page in full instead of doing nothing;
   a failed back/forward navigation reloads the page. A navigation aborted by a newer one does
