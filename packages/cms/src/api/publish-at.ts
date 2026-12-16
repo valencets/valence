@@ -29,6 +29,9 @@ export interface PublishAtRequest {
   readonly intent: ScheduleIntent
   /** The raw `publish_at` the caller sent; `undefined` when absent. */
   readonly value: unknown
+  /** The `publish_at` already saved on the document, if any. Sending it back
+   *  unchanged (to the minute) keeps it, even once it has passed. */
+  readonly stored?: unknown
   readonly now?: Date | undefined
 }
 
@@ -59,10 +62,26 @@ function parseFutureTime (value: unknown, now: Date): Result<string, PublishAtEr
   return ok(at.toISOString())
 }
 
+function storedInstant (stored: unknown): Date | undefined {
+  const at = stored instanceof Date ? stored : typeof stored === 'string' ? new Date(stored) : undefined
+  return at !== undefined && !Number.isNaN(at.getTime()) ? at : undefined
+}
+
+// The admin form shows the schedule to the minute and sends it back on every
+// save; once that time has passed the future-only check would refuse every save.
+function unchangedSchedule (value: unknown, stored: unknown): string | undefined {
+  const at = storedInstant(stored)
+  const parsed = isoWithZone.safeParse(value)
+  if (at === undefined || !parsed.success) return undefined
+  const minute = (d: Date): number => Math.floor(d.getTime() / 60_000)
+  return minute(new Date(parsed.data)) === minute(at) ? at.toISOString() : undefined
+}
+
 /**
  * Decides what a write stores in `publish_at`: `undefined` leaves the column
  * alone, `null` clears it, a string is the UTC ISO time to publish at.
- * Publishing by hand clears any schedule. Whoever may make the write may set
+ * Publishing by hand clears any schedule; the stored time sent back unchanged
+ * is kept as it is. Whoever may make the write may set
  * the schedule: the route's own access check runs before this.
  */
 export function resolvePublishAt (args: PublishAtRequest): Result<string | null | undefined, PublishAtError> {
@@ -73,6 +92,8 @@ export function resolvePublishAt (args: PublishAtRequest): Result<string | null 
   if (args.value === null) return ok(null)
   if (args.intent === 'publish') return fail(PublishAtErrorCode.CONFLICTS_WITH_PUBLISH)
   if (args.intent === 'keep') return fail(PublishAtErrorCode.NEEDS_DRAFT)
+  const unchanged = unchangedSchedule(args.value, args.stored)
+  if (unchanged !== undefined) return ok(unchanged)
   return parseFutureTime(args.value, args.now ?? new Date())
 }
 

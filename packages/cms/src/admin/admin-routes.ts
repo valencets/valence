@@ -118,9 +118,9 @@ function stripUndefined (data: DocumentData): DocumentData {
 }
 
 // The form posts publish_at as a zone-less datetime-local value, read as UTC.
-function resolveAdminPublishAt (col: CollectionConfig, intent: ScheduleIntent, raw: AdminFormValue | undefined): Result<string | null | undefined, PublishAtError> {
+function resolveAdminPublishAt (col: CollectionConfig, intent: ScheduleIntent, raw: AdminFormValue | undefined, stored?: unknown): Result<string | null | undefined, PublishAtError> {
   const value = typeof raw === 'string' ? publishAtFromAdminInput(raw) : raw
-  return resolvePublishAt({ drafts: col.versions?.drafts === true, intent, value })
+  return resolvePublishAt({ drafts: col.versions?.drafts === true, intent, value, stored })
 }
 
 function withSchedule (data: DocumentData, publishAt: string | null | undefined): DocumentData {
@@ -133,8 +133,8 @@ interface ScheduledWrite {
 }
 
 // An edit that sets a schedule saves a draft, as PATCH ?draft=true does over REST.
-function scheduledWrite (col: CollectionConfig, publish: boolean, raw: AdminFormValue | undefined, data: DocumentData): Result<ScheduledWrite, PublishAtError> {
-  return resolveAdminPublishAt(col, publish ? 'publish' : 'draft', raw).map((publishAt) => ({
+function scheduledWrite (col: CollectionConfig, publish: boolean, raw: AdminFormValue | undefined, data: DocumentData, stored: unknown): Result<ScheduledWrite, PublishAtError> {
+  return resolveAdminPublishAt(col, publish ? 'publish' : 'draft', raw, stored).map((publishAt) => ({
     data: withSchedule(data, publishAt),
     draft: typeof publishAt === 'string' ? true : undefined
   }))
@@ -225,6 +225,13 @@ export function createAdminRoutes (
   // The edit form never posts `_status`, so an error page rebuilt from the
   // submitted form alone showed every document as a draft. Read the stored
   // status instead; never trust one from the request.
+  // Only read when the form sent a time: the edit form sends the stored one back.
+  async function storedPublishAt (col: CollectionConfig, id: string, raw: AdminFormValue | undefined): Promise<unknown> {
+    if (col.versions?.drafts !== true || typeof raw !== 'string' || raw === '') return undefined
+    const found = await api.findByID({ collection: col.slug, id, includeDrafts: true })
+    return found.match((row) => row?.publish_at, () => undefined)
+  }
+
   async function storedStatus (col: CollectionConfig, id: string): Promise<FormSnapshot> {
     if (col.versions?.drafts !== true) return {}
     const found = await api.findByID({ collection: col.slug, id, includeDrafts: true })
@@ -836,7 +843,7 @@ export function createAdminRoutes (
           return
         }
         const shouldPublish = String(_action ?? '') === 'publish'
-        const write = scheduledWrite(col, shouldPublish, rawPublishAt, stripUndefined(validation.data as DocumentData))
+        const write = scheduledWrite(col, shouldPublish, rawPublishAt, stripUndefined(validation.data as DocumentData), await storedPublishAt(col, id, rawPublishAt))
         if (write.isErr()) {
           const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${write.error.message}` }, undefined, localeConfig)
