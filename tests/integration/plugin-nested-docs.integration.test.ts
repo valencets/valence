@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import supertest from 'supertest'
 import { createPool, closePool } from '@valencets/db'
 import type { DbPool } from '@valencets/db'
@@ -72,6 +73,15 @@ async function create (title: string, parent?: string): Promise<{ id: string, br
   return res.body
 }
 
+/** Inserts a chain of pages straight into the table, root first; faster than one POST per level. */
+async function seedChain (prefix: string, length: number, parent: string | null): Promise<string[]> {
+  const ids = Array.from({ length }, () => randomUUID())
+  for (let i = 0; i < length; i++) {
+    await pool.sql.unsafe('INSERT INTO "pages" (id, title, parent) VALUES ($1, $2, $3)', [ids[i]!, `${prefix}${i}`, i === 0 ? parent : ids[i - 1]!])
+  }
+  return ids
+}
+
 async function storedTrail (id: string): Promise<unknown> {
   const rows = await pool.sql.unsafe('SELECT breadcrumbs FROM "pages" WHERE id = $1', [id])
   return rows[0]?.breadcrumbs
@@ -127,5 +137,28 @@ describe('plugin-nested-docs breadcrumbs in real Postgres', () => {
       const parents = rows.filter(r => r.parent !== null)
       expect(parents).toHaveLength(1)
     }
+  }, 60_000)
+
+  it('refuses a move that would put a page below it deeper than 100 levels, so every page still saves', async () => {
+    // a59 has 59 ancestors: b0 under it would have 60 and b41 101, one past what a save accepts
+    const a = await seedChain('A', 60, null)
+    const b = await seedChain('B', 42, null)
+    const moved = await request.patch(`/api/pages/${b[0]!}`).set('Content-Type', 'application/json').send({ parent: a[59]! })
+    expect(moved.status).toBe(400)
+    expect(JSON.stringify(moved.body)).toMatch(/deeper than 100 levels/)
+    const rows = await pool.sql.unsafe('SELECT parent FROM "pages" WHERE id = $1', [b[0]!])
+    expect(rows[0]?.parent).toBeNull()
+    const leaf = await request.patch(`/api/pages/${b[41]!}`).set('Content-Type', 'application/json').send({ title: 'Leaf' })
+    expect(leaf.status).toBe(200)
+  }, 60_000)
+
+  it('allows a move that puts the deepest page exactly 100 levels down, and that page still saves', async () => {
+    const a = await seedChain('A', 60, null)
+    const b = await seedChain('B', 41, null)
+    const moved = await request.patch(`/api/pages/${b[0]!}`).set('Content-Type', 'application/json').send({ parent: a[59]! })
+    expect(moved.status).toBe(200)
+    expect(await storedTrail(b[40]!)).toHaveLength(101)
+    const leaf = await request.patch(`/api/pages/${b[40]!}`).set('Content-Type', 'application/json').send({ title: 'Leaf' })
+    expect(leaf.status).toBe(200)
   }, 60_000)
 })

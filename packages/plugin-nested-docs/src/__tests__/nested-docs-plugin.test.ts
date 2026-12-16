@@ -214,6 +214,23 @@ describe('nestedDocsPlugin', () => {
       await expect(runHook(db, 'p100')).resolves.toBeDefined()
     })
 
+    it('refuses a move that would put a page below it deeper than 100 levels, naming that page', async () => {
+      // a59 has 59 ancestors, so b0 under it has 60 and b41 would have 101
+      const a: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, parent: i === 0 ? null : `a${i - 1}` }))
+      const b: Row[] = Array.from({ length: 42 }, (_, i) => ({ id: `b${i}`, title: `B${i}`, parent: i === 0 ? 'a59' : `b${i - 1}` }))
+      const db = fakeDb([...a, ...b])
+      await expect(runHook(db, 'b0')).rejects.toThrow(/pages b0: moving it would put b41 deeper than 100 levels/)
+    })
+
+    it('allows a move that puts the deepest page below it exactly 100 levels down', async () => {
+      const a: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, parent: i === 0 ? null : `a${i - 1}` }))
+      const b: Row[] = Array.from({ length: 41 }, (_, i) => ({ id: `b${i}`, title: `B${i}`, parent: i === 0 ? 'a59' : `b${i - 1}` }))
+      const db = fakeDb([...a, ...b])
+      await expect(runHook(db, 'b0')).resolves.toBeDefined()
+      expect(db.rows.get('b40')?.breadcrumbs).toHaveLength(101)
+      await expect(runHook(db, 'b40')).resolves.toBeUndefined()
+    })
+
     it('locks the collection before it reads the chain, in beforeChange and afterChange', async () => {
       const config = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }])
       const pages = nestedDocsPlugin({ collections: ['pages'] })(config).collections[0]
