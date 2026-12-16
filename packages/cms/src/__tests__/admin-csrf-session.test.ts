@@ -75,8 +75,9 @@ function setup (requireAuth = true): Routes {
     ],
     versions: { drafts: true }
   }))
-  // One row answers every query: the session lookup (valid, unexpired) and the post itself.
-  const pool = makeMockPool([{ id: 'abc', user_id: 'u1', expires_at: '2999-01-01', title: 'Hello', slug: 'hello', _status: 'published' }])
+  // One row answers every query: the session lookup (valid, unexpired) and the post itself,
+  // a draft, since autosave refuses a published document with 409.
+  const pool = makeMockPool([{ id: 'abc', user_id: 'u1', expires_at: '2999-01-01', title: 'Hello', slug: 'hello', _status: 'draft' }])
   return createAdminRoutes(pool, registry, { requireAuth })
 }
 

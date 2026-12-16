@@ -244,7 +244,8 @@ describe('autosave and the page CSRF token', () => {
   function setup (): ReturnType<typeof createAdminRoutes> {
     const registry = createCollectionRegistry()
     registry.register(makeVersionedCollection())
-    const pool = makeMockPool([{ id: 'abc', title: 'Hello', slug: 'hello', _status: 'published' }])
+    // A draft: autosave refuses a published document (409), which is not what these tests are about.
+    const pool = makeMockPool([{ id: 'abc', title: 'Hello', slug: 'hello', _status: 'draft' }])
     return createAdminRoutes(pool, registry, { requireAuth: false })
   }
 
