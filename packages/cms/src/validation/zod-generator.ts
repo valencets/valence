@@ -72,11 +72,33 @@ function buildSelectSchema (field: FieldConfig): ZodTypeAny {
   return z.string()
 }
 
-// An ISO 8601 date, optionally with a time and zone, that is a real calendar date
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?$/
+// An ISO 8601 date, optionally with a time and zone. Parts are captured so the date can be checked
+// against the calendar: V8's Date rolls 2024-02-30 over to March 1 and cannot read a "+05" zone,
+// which Postgres reads.
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2})(?::?(\d{2}))?)?)?$/
+
+const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const)
+
+function isLeapYear (year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+}
+
+function isCalendarDay (year: number, month: number, day: number): boolean {
+  const days = month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1]
+  return year >= 1 && days !== undefined && day >= 1 && day <= days
+}
+
+// Absent parts arrive as undefined and count as 0; Postgres allows zones up to 15:59
+function isClockTime (parts: ReadonlyArray<string | undefined>): boolean {
+  const [hour, minute, second, zoneHour, zoneMinute] = parts.map(p => Number(p ?? 0))
+  return (hour ?? 0) <= 23 && (minute ?? 0) <= 59 && (second ?? 0) <= 59 && (zoneHour ?? 0) <= 15 && (zoneMinute ?? 0) <= 59
+}
 
 function isIsoDate (val: string): boolean {
-  return ISO_DATE.test(val) && !Number.isNaN(new Date(val).getTime())
+  const match = ISO_DATE.exec(val)
+  if (match === null) return false
+  const [, year, month, day, ...time] = match
+  return isCalendarDay(Number(year), Number(month), Number(day)) && isClockTime(time)
 }
 
 function buildDateSchema (field: FieldConfig): ZodTypeAny {
