@@ -114,4 +114,56 @@ describe.skipIf(!isTestPostgresRunning())('localized select columns in real Post
     expect(en.isOk() ? en.value?.tone : null).toBe('calm')
     await closePool(pool)
   })
+
+  // The DO block that clears the way for ALTER ... TYPE JSONB drops only checks on the
+  // localized column alone. Another select's option check and a hand-added check on
+  // another column must still hold after the conversion.
+  it('keeps the checks of other columns when it converts one select', async () => {
+    await resetSchema(sql)
+    await sql.unsafe('CREATE EXTENSION IF NOT EXISTS "pgcrypto";')
+    const withMood = (localized: boolean) => collection({
+      slug: 'posts',
+      fields: [
+        field.text({ name: 'title', required: true }),
+        field.select({ name: 'tone', localized, options: OPTIONS }),
+        field.select({ name: 'mood', options: [{ label: 'Up', value: 'up' }, { label: 'Down', value: 'down' }] })
+      ]
+    })
+    await sql.unsafe(generateCreateTableSql(withMood(false)))
+    await sql.unsafe('ALTER TABLE "posts" ADD CONSTRAINT posts_title_short CHECK (length("title") < 10)')
+    await sql.unsafe('INSERT INTO "posts" ("title", "tone", "mood") VALUES (\'a\', \'calm\', \'up\')')
+
+    const plan = generateSchemaSyncSql([withMood(true)], await existingTables(sql), { defaultLocale: 'en' })
+    expect(plan.isOk()).toBe(true)
+    const applied = await sql.unsafe(plan.isOk() ? plan.value.sql : '').then(() => 'ok', (e: Error) => e.message)
+    expect(applied).toBe('ok')
+
+    const insert = (title: string, mood: string): Promise<string> =>
+      sql.unsafe('INSERT INTO "posts" ("title", "tone", "mood") VALUES ($1, \'{"en":"calm"}\'::jsonb, $2)', [title, mood])
+        .then(() => 'ok', (e: Error) => e.message)
+    expect(await insert('b', 'down')).toBe('ok')
+    expect(await insert('c', 'sideways')).toMatch(/check constraint/)
+    expect(await insert('a title far too long', 'up')).toMatch(/posts_title_short/)
+  })
+
+  // Options that changed before the field was localized leave rows the new JSONB check
+  // refuses. The migration must then fail as a whole and leave the table as it was.
+  it('fails and rolls back when a row holds a value the current options no longer allow', async () => {
+    await resetSchema(sql)
+    await sql.unsafe('CREATE EXTENSION IF NOT EXISTS "pgcrypto";')
+    const older = collection({
+      slug: 'posts',
+      fields: [field.text({ name: 'title', required: true }), field.select({ name: 'tone', options: [...OPTIONS, { label: 'Angry', value: 'angry' }] })]
+    })
+    await sql.unsafe(generateCreateTableSql(older))
+    await sql.unsafe('INSERT INTO "posts" ("title", "tone") VALUES (\'a\', \'angry\')')
+
+    const plan = generateSchemaSyncSql([posts(true)], await existingTables(sql), { defaultLocale: 'en' })
+    expect(plan.isOk()).toBe(true)
+    const applied = await sql.begin(async tx => await tx.unsafe(plan.isOk() ? plan.value.sql : ''))
+      .then(() => 'ok', (e: Error) => e.message)
+    expect(applied).toMatch(/check constraint .* is violated by some row/)
+    const rows = await sql<Array<{ tone: unknown }>>`SELECT "tone" FROM "posts"`
+    expect(rows.map(r => r.tone)).toEqual(['angry'])
+  })
 })

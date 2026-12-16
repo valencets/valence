@@ -152,6 +152,25 @@ describe('generateSchemaSyncSql()', () => {
       expect(plan.sql).not.toContain('"tone" IN (')
     })
 
+    // `valence migrate` swallows NOTICEs, so the only place a dropped hand-added check
+    // can show up is the plan: a note for migrate:generate and a comment in the SQL.
+    it('notes that converting the column drops every check on it alone', () => {
+      const plan = generateSchemaSyncSql([posts], new Map([['posts', POSTS_TEXT]]), LOCALE).unwrap()
+      const note = plan.notes.find(n => n.startsWith('posts.tone '))
+      expect(note).toMatch(/drops every CHECK on posts\.tone alone/)
+      expect(note).toMatch(/added by hand/)
+      expect(note).toMatch(/options/)
+      expect(plan.sql).toMatch(/^-- .*every CHECK on posts\.tone alone/m)
+      expect(plan.sql.indexOf('-- ')).toBeLessThan(plan.sql.indexOf('DROP CONSTRAINT'))
+    })
+
+    it('adds no such note for a new column or a plain select', () => {
+      const noTone = new Map(POSTS_TEXT)
+      noTone.delete('tone')
+      expect(generateSchemaSyncSql([posts], new Map([['posts', noTone]]), LOCALE).unwrap().notes).toEqual([])
+      expect(generateSchemaSyncSql([posts], new Map([['posts', POSTS_TEXT]])).unwrap().notes).toEqual([])
+    })
+
     it('adds a new localized select column with the JSONB check', () => {
       const noTone = new Map(POSTS_TEXT)
       noTone.delete('tone')
