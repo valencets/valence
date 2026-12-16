@@ -104,6 +104,8 @@ export type {
   HookFunction,
   HookArgs,
   HookData,
+  HookValue,
+  HookDb,
   CollectionHooks,
   FieldHooks
 } from './hooks/index.js'

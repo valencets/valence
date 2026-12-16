@@ -4,7 +4,9 @@ import type { CollectionRegistry, GlobalRegistry } from '../schema/registry.js'
 import type { CmsError } from '../schema/types.js'
 import type { DocumentRow, DocumentData } from '../db/query-builder.js'
 import type { PaginatedResult, SqlValue, WhereClause } from '../db/query-types.js'
-import type { HookFunction } from '../hooks/hook-types.js'
+import type { HookArgs, HookData, HookDb, HookFunction } from '../hooks/hook-types.js'
+import type { CollectionConfig } from '../schema/collection.js'
+import type { QueryBuilderFactory } from '../db/query-builder.js'
 import type { FieldConfig } from '../schema/field-types.js'
 import type { AccessArgs } from '../access/access-types.js'
 import { createQueryBuilder } from '../db/query-builder.js'
@@ -118,6 +120,48 @@ function executeWithHooks (
     : execute(data)
 
   return beforeResult.andThen((result) => runAfterHooks(afterHooks, result, id, collectionSlug))
+}
+
+function runHookList (
+  hooks: readonly HookFunction[] | undefined,
+  args: HookArgs
+): ResultAsync<HookData, CmsError> {
+  return hooks && hooks.length > 0 ? runHooks(hooks, args) : okAsync(args.data)
+}
+
+interface WriteHookContext {
+  readonly col: CollectionConfig
+  readonly id: string | undefined
+  readonly db?: HookDb | undefined
+}
+
+// Fields first, then the collection: a collection hook sees the values its fields cleaned up.
+function runBeforeValidate (ctx: WriteHookContext, data: HookData): ResultAsync<HookData, CmsError> {
+  return runFieldHooks('beforeValidate', ctx.col.fields, data, ctx.id, ctx.col.slug)
+    .andThen((fieldData) => runHookList(ctx.col.hooks?.beforeValidate, { data: fieldData, id: ctx.id, collection: ctx.col.slug }))
+}
+
+// The collection, then its fields, so a field hook has the last word on its own value.
+function runBeforeChange (ctx: WriteHookContext, data: HookData): ResultAsync<HookData, CmsError> {
+  return runHookList(ctx.col.hooks?.beforeChange, { data, id: ctx.id, collection: ctx.col.slug, db: ctx.db })
+    .andThen((colData) => runFieldHooks('beforeChange', ctx.col.fields, colData, ctx.id, ctx.col.slug, ctx.db))
+}
+
+// Mirrors runBeforeChange: fields, then the collection. What the last hook returns is what the caller gets.
+function runAfterChange (ctx: WriteHookContext, row: DocumentRow, id: string): ResultAsync<DocumentRow, CmsError> {
+  return runFieldHooks('afterChange', ctx.col.fields, row, id, ctx.col.slug, ctx.db)
+    .andThen((fieldRow) => runHookList(ctx.col.hooks?.afterChange, { data: fieldRow, id, collection: ctx.col.slug, db: ctx.db }))
+    .map((finalRow) => finalRow as DocumentRow)
+}
+
+function createHookDb (qb: QueryBuilderFactory): HookDb {
+  return {
+    findByID: (collection, id) => qb.query(collection).includeDrafts().where('id', id).first(),
+    find: (collection, where) => Object.entries(where)
+      .reduce((builder, [name, value]) => builder.where(name, value), qb.query(collection).includeDrafts())
+      .all(),
+    update: (collection, id, data) => qb.query(collection).includeDrafts().where('id', id).update(data as DocumentData)
+  }
 }
 
 function applyFieldAfterRead (
@@ -378,34 +422,27 @@ export function createLocalApi (
           : args.data
 
       const fields = col.value.fields
-      const beforeValidateHooks = col.value.hooks?.beforeValidate
 
       const executeCreate = (createData: DocumentData): ResultAsync<DocumentRow, CmsError> =>
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
             const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            const ctx: WriteHookContext = { col: col.value, id: undefined, db: createHookDb(txQb) }
 
-            const fieldData = await unwrapTx(
-              runFieldHooks('beforeChange', fields, createData, undefined, args.collection)
-            )
-            const filteredData = applyWriteFilter(fieldData as DocumentData, args.collection, 'create')
+            const changedData = await unwrapTx(runBeforeChange(ctx, createData))
+            const filteredData = applyWriteFilter(changedData as DocumentData, args.collection, 'create')
             // Wrapped last, as update merges last: the hooks see the value written, not { [locale]: value }
             const insertData = args.locale ? wrapLocalizedFields(filteredData, fields, args.locale) : filteredData
             const result = await unwrapTx(txQb.query(args.collection).insert(insertData))
-            const afterResult = await unwrapTx(
-              runFieldHooks('afterChange', fields, result, result.id as string | undefined, args.collection)
-            )
-            return applyReadFilter(afterResult as DocumentRow, args.collection)
+            const afterResult = await unwrapTx(runAfterChange(ctx, result, result.id))
+            return applyReadFilter(afterResult, args.collection)
           }),
           mapTxError
         )
 
-      if (beforeValidateHooks && beforeValidateHooks.length > 0) {
-        return runHooks(beforeValidateHooks, { data, collection: args.collection })
-          .andThen((hookData) => executeCreate(hookData as DocumentData))
-      }
-      return executeCreate(data)
+      return runBeforeValidate({ col: col.value, id: undefined }, data)
+        .andThen((validatedData) => executeCreate(validatedData as DocumentData))
     },
 
     update (args) {
@@ -426,9 +463,6 @@ export function createLocalApi (
       const localizedNames = new Set(flattenFields(col.value.fields).filter(f => f.localized).map(f => f.name))
       const mergeLocale = localizedNames.size > 0 ? args.locale : undefined
 
-      const fields = col.value.fields
-      const beforeValidateHooks = col.value.hooks?.beforeValidate
-
       const executeUpdate = (updateData: DocumentData): ResultAsync<DocumentRow, CmsError> =>
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
@@ -440,39 +474,23 @@ export function createLocalApi (
               ? mergeLocalizedUpdate(txPool, col.value.slug, args.id, writeData, localizedNames, mergeLocale)
               : txQb.query(args.collection).includeDrafts().where('id', args.id).update(writeData)
 
-            const fieldData = await unwrapTx(
-              runFieldHooks('beforeChange', fields, updateData, args.id, args.collection)
-            )
+            const ctx: WriteHookContext = { col: col.value, id: args.id, db: createHookDb(txQb) }
+            const changedData = await unwrapTx(runBeforeChange(ctx, updateData)) as DocumentData
 
-            if (isVersioned && args.publish && col.value.hooks) {
-              const result = await unwrapTx(
-                executeWithHooks(
-                  col.value.hooks.beforePublish,
-                  col.value.hooks.afterPublish,
-                  fieldData as DocumentData,
-                  args.id,
-                  args.collection,
-                  write
-                )
-              )
-              return applyReadFilter(result, args.collection)
-            }
-
-            // Writes by ID address the row whatever its status (drafts are edited and published by ID)
-            const result = await unwrapTx(write(fieldData as DocumentData))
-            const afterResult = await unwrapTx(
-              runFieldHooks('afterChange', fields, result, args.id, args.collection)
-            )
-            return applyReadFilter(afterResult as DocumentRow, args.collection)
+            // Writes by ID address the row whatever its status (drafts are edited and published by ID).
+            // Publishing runs its own hooks right around the write, inside the change hooks.
+            const publishHooks = isVersioned && args.publish ? col.value.hooks : undefined
+            const result = await unwrapTx(publishHooks
+              ? executeWithHooks(publishHooks.beforePublish, publishHooks.afterPublish, changedData, args.id, args.collection, write)
+              : write(changedData))
+            const afterResult = await unwrapTx(runAfterChange(ctx, result, args.id))
+            return applyReadFilter(afterResult, args.collection)
           }),
           mapTxError
         )
 
-      if (beforeValidateHooks && beforeValidateHooks.length > 0) {
-        return runHooks(beforeValidateHooks, { data, id: args.id, collection: args.collection })
-          .andThen((hookData) => executeUpdate(hookData as DocumentData))
-      }
-      return executeUpdate(data)
+      return runBeforeValidate({ col: col.value, id: args.id }, data)
+        .andThen((validatedData) => executeUpdate(validatedData as DocumentData))
     },
 
     delete (args) {
