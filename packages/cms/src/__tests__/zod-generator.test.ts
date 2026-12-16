@@ -218,6 +218,27 @@ describe('generateZodSchema()', () => {
   })
 })
 
+// A cleared editor posts its empty document, never ''
+describe('required richtext: an empty editor document is blank', () => {
+  const schema = generateZodSchema([field.richtext({ name: 'body', required: true })])
+
+  it.each(['<p></p>', '<p><br></p>', '<p> &nbsp; </p>', '<h2></h2><p></p>', ''])('refuses %j with "Required"', (body) => {
+    const result = schema.safeParse({ body })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.message).toBe('Required')
+  })
+
+  it.each(['<p>Hi</p>', '<p><img src="/a.png" alt=""></p>', '<hr>', '<p>&amp;</p>'])('accepts %j', (body) => {
+    expect(schema.safeParse({ body }).success).toBe(true)
+  })
+
+  it('leaves an empty document on an optional richtext alone', () => {
+    const optional = generateZodSchema([field.richtext({ name: 'body' })])
+    const result = optional.safeParse({ body: '<p></p>' })
+    expect(result.success && result.data.body).toBe('<p></p>')
+  })
+})
+
 describe('generatePartialSchema()', () => {
   it('makes all fields optional for partial updates', () => {
     const fields: readonly FieldConfig[] = [
