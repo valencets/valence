@@ -5,6 +5,7 @@ import supertest from 'supertest'
 import { Window } from 'happy-dom'
 import { createPool, closePool } from '@valencets/db'
 import type { DbPool } from '@valencets/db'
+import type { HookArgs, HookData } from '@valencets/cms'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
 import { createGraphQLRoutes } from '@valencets/graphql'
 import { startTestApp } from './test-app.js'
@@ -40,6 +41,23 @@ const notices = collection({
   ]
 })
 
+// `code` has a condition that is never met: once the form re-renders its fields (htmx, on any
+// change) it is gone and the post leaves it out. The hook must still see its default.
+function labelFromCode ({ data }: HookArgs): HookData {
+  return { ...data, label: `${String(data.title)}-${String(data.code)}` }
+}
+
+const tagged = collection({
+  slug: 'tagged',
+  access: { read: () => true, create: () => true, update: () => true, delete: () => true },
+  fields: [
+    field.text({ name: 'title', required: true }),
+    field.text({ name: 'code', defaultValue: 'X1', condition: () => false }),
+    field.text({ name: 'label' })
+  ],
+  hooks: { beforeValidate: [labelFromCode] }
+})
+
 let pool: DbPool
 let app: TestApp
 let request: supertest.Agent
@@ -63,8 +81,9 @@ beforeAll(async () => {
   await pool.sql.unsafe('CREATE EXTENSION IF NOT EXISTS "pgcrypto";')
   await pool.sql.unsafe(generateCreateTableSql(members))
   await pool.sql.unsafe(generateCreateTableSql(notices))
+  await pool.sql.unsafe(generateCreateTableSql(tagged))
 
-  app = await startTestApp({ pool, collections: [members, notices], requireAuth: false })
+  app = await startTestApp({ pool, collections: [members, notices, tagged], requireAuth: false })
   request = supertest.agent(app.server)
   const gql = createGraphQLRoutes(app.cms).get('/graphql')
   gqlServer = createServer((req, res) => { gql?.POST?.(req, res, {})?.catch(() => res.end()) })
@@ -86,6 +105,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "members"')
   await pool.sql.unsafe('DELETE FROM "notices"')
+  await pool.sql.unsafe('DELETE FROM "tagged"')
 })
 
 async function onlyMember (): Promise<Record<string, unknown>> {
@@ -235,5 +255,18 @@ describe('admin new form', () => {
     const row = await onlyMember()
     expect(row.seats).toBeNull()
     expect(row.active).toBe(false)
+  })
+
+  it('fills a field the form does not show before the beforeValidate hooks run', async () => {
+    const fields = browserFormFields((await request.get('/admin/tagged/new')).text)
+      .filter(([name]) => name !== 'code')
+
+    const res = await request.post('/admin/tagged/new').set('Content-Type', 'application/x-www-form-urlencoded')
+      .send(withValues(fields, [['title', 'T']]))
+
+    expect(res.status).toBe(302)
+    const rows = await pool.sql`SELECT code, label FROM "tagged"`
+    expect(rows[0]?.code).toBe('X1')
+    expect(rows[0]?.label).toBe('T-X1')
   })
 })
