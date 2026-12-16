@@ -212,6 +212,46 @@ describe('admin localization', () => {
     expect(renderedForm(res.text).action).toBe(form.action)
   })
 
+  it('sorting the admin list by a localized column keeps its rows, ordered in the chosen locale', async () => {
+    await seed({ en: 'Banana', es: 'Plátano' }, 'banana')
+    await seed({ en: 'Apple', es: 'Manzana' }, 'apple')
+    await seed({ en: 'Cherry' }, 'cherry')
+
+    const res = await request.get('/admin/pages?locale=es&sort=title&dir=asc')
+
+    expect(res.status).toBe(200)
+    const cells = textOf(res.text, 'td').join('|')
+    // Spanish order, with the untranslated row sorted by its English fallback
+    expect(cells.indexOf('Cherry')).toBeGreaterThan(-1)
+    expect(cells.indexOf('Cherry')).toBeLessThan(cells.indexOf('Manzana'))
+    expect(cells.indexOf('Manzana')).toBeLessThan(cells.indexOf('Plátano'))
+  })
+
+  it('REST ?locale=es&sort=title returns 200 sorted by the Spanish title', async () => {
+    await seed({ en: 'Banana', es: 'Plátano' }, 'banana')
+    await seed({ en: 'Apple', es: 'Manzana' }, 'apple')
+    await seed({ en: 'Cherry' }, 'cherry')
+
+    const asc = await request.get('/api/pages?locale=es&sort=title&dir=asc')
+    expect(asc.status).toBe(200)
+    expect((asc.body.docs as Array<{ title: string }>).map(d => d.title)).toEqual(['Cherry', 'Manzana', 'Plátano'])
+
+    const desc = await request.get('/api/pages?locale=es&sort=title&dir=desc')
+    expect((desc.body.docs as Array<{ title: string }>).map(d => d.title)).toEqual(['Plátano', 'Manzana', 'Cherry'])
+  })
+
+  it('REST filters a localized field by its value in the chosen locale', async () => {
+    await seed({ en: 'Apple', es: 'Manzana' }, 'apple')
+    await seed({ en: 'Cherry' }, 'cherry')
+
+    const es = await request.get('/api/pages?locale=es&title=Manzana')
+    expect(es.status).toBe(200)
+    expect((es.body.docs as Array<{ slug: string }>).map(d => d.slug)).toEqual(['apple'])
+
+    const fallback = await request.get('/api/pages?locale=es&title=Cherry')
+    expect((fallback.body.docs as Array<{ slug: string }>).map(d => d.slug)).toEqual(['cherry'])
+  })
+
   it('the dashboard lists a localized title in the default locale, not as an object', async () => {
     await seed({ en: 'Hello', es: 'Hola' }, 'hello')
 
