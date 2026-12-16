@@ -116,6 +116,51 @@ describe('generateSchemaSyncSql()', () => {
     expect(plan.sql).not.toContain('ALTER COLUMN "order"')
   })
 
+  describe('a localized select', () => {
+    const posts = collection({
+      slug: 'posts',
+      fields: [
+        field.text({ name: 'title' }),
+        field.select({ name: 'tone', localized: true, options: [{ label: 'Calm', value: 'calm' }, { label: "It's loud", value: "it's loud" }] })
+      ]
+    })
+    const POSTS_TEXT = table({ id: 'uuid', title: 'text', tone: 'text', created_at: 'timestamp with time zone', updated_at: 'timestamp with time zone', deleted_at: 'timestamp with time zone', search_vector: 'tsvector' })
+
+    // A text IN (...) check on a JSONB column cannot be created, and an existing
+    // one stops ALTER ... TYPE JSONB, so the option check must look at each locale's value.
+    it('checks every locale value against the options in a new table', () => {
+      const plan = generateSchemaSyncSql([posts], new Map(), LOCALE).unwrap()
+      expect(plan.sql).toContain('"tone" JSONB CHECK (')
+      expect(plan.sql).not.toContain('"tone" IN (')
+      expect(plan.sql).toContain('jsonb_path_exists("tone"')
+      expect(plan.sql).toContain('\'{"o":["calm","it\'\'s loud"]}\'')
+    })
+
+    it('keeps the plain option check when localization is off', () => {
+      const plan = generateSchemaSyncSql([posts], new Map()).unwrap()
+      expect(plan.sql).toContain('"tone" TEXT CHECK ("tone" IN (\'calm\', \'it\'\'s loud\'))')
+    })
+
+    it('drops the old text check, converts the column, then adds the JSONB check on an existing table', () => {
+      const plan = generateSchemaSyncSql([posts], new Map([['posts', POSTS_TEXT]]), LOCALE).unwrap()
+      const drop = plan.sql.indexOf('DROP CONSTRAINT')
+      const alter = plan.sql.indexOf('ALTER TABLE "posts" ALTER COLUMN "tone" TYPE JSONB')
+      const add = plan.sql.indexOf('ALTER TABLE "posts" ADD CHECK (')
+      expect(drop).toBeGreaterThan(-1)
+      expect(alter).toBeGreaterThan(drop)
+      expect(add).toBeGreaterThan(alter)
+      expect(plan.sql).not.toContain('"tone" IN (')
+    })
+
+    it('adds a new localized select column with the JSONB check', () => {
+      const noTone = new Map(POSTS_TEXT)
+      noTone.delete('tone')
+      const plan = generateSchemaSyncSql([posts], new Map([['posts', noTone]]), LOCALE).unwrap()
+      expect(plan.sql).toContain('ADD COLUMN IF NOT EXISTS "tone" JSONB CHECK (')
+      expect(plan.sql).not.toContain('"tone" IN (')
+    })
+  })
+
   it('rebuilds the search trigger and backfills it when a searchable column changes', () => {
     const plan = generateSchemaSyncSql([pages], new Map([['pages', PAGES_TEXT]]), LOCALE).unwrap()
     expect(plan.sql).toContain('CREATE OR REPLACE FUNCTION pages_search_update()')
