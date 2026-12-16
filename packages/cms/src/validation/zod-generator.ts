@@ -37,12 +37,16 @@ function buildTextSchema (field: FieldConfig): ZodTypeAny {
   return schema
 }
 
+// Postgres INTEGER bounds
+const INTEGER_MIN = -2147483648
+const INTEGER_MAX = 2147483647
+
 function buildNumberSchema (field: FieldConfig): ZodTypeAny {
   let schema = z.coerce.number()
   // Without hasDecimals the column is INTEGER: refuse a fraction here rather than in Postgres,
   // or, for a localized field stored as JSONB, never
   if (!('hasDecimals' in field && field.hasDecimals === true)) {
-    schema = schema.int()
+    schema = schema.int().min(INTEGER_MIN).max(INTEGER_MAX)
   }
   if ('min' in field && field.min !== undefined) {
     schema = schema.min(field.min)
@@ -102,7 +106,10 @@ function isIsoDate (val: string): boolean {
 }
 
 function buildDateSchema (field: FieldConfig): ZodTypeAny {
-  const date = z.string().refine(isIsoDate, { message: 'Must be an ISO 8601 date' })
+  // postgres.js sends a date through new Date(), which cannot read an hour-only zone: spell it +05:00
+  const date = z.string()
+    .refine(isIsoDate, { message: 'Must be an ISO 8601 date' })
+    .transform(val => val.replace(/(:\d{2}(?:\.\d+)?[+-]\d{2})$/, '$1:00'))
   if (field.required) {
     return date
   }
