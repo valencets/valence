@@ -20,6 +20,7 @@ export function startPublishScheduler (
   // Last error logged per collection: the timer retries every tick, so a
   // lasting failure is logged when it starts or changes, not every minute.
   const lastError = new Map<string, string>()
+  const delayMs = Math.min(intervalMs, MAX_TIMER_DELAY_MS)
   const timer = setInterval(() => {
     for (const col of collections.getAll()) {
       if (!col.versions?.drafts) continue
@@ -39,13 +40,13 @@ export function startPublishScheduler (
         return recovered
       }).mapErr((message) => {
         if (lastError.get(col.slug) !== message) {
-          console.error(`  Scheduled publish failed for "${col.slug}": ${message} (retrying every ${intervalMs / 1000}s; logged again only if the error changes)`)
+          console.error(`  Scheduled publish failed for "${col.slug}": ${message} (retrying every ${delayMs / 1000}s; logged again only if the error changes)`)
         }
         lastError.set(col.slug, message)
         return message
       })
     }
-  }, Math.min(intervalMs, MAX_TIMER_DELAY_MS))
+  }, delayMs)
 
   return { stop: () => clearInterval(timer) }
 }
