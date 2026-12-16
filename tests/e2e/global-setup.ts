@@ -152,6 +152,20 @@ const pagesCollection = collection({
   ]
 })
 
+// Optional number, date and select fields for blank-fields.spec.ts. Hidden, and only that spec
+// touches it, so other specs that click the first post or count tasks are not disturbed.
+const eventsCollection = collection({
+  slug: 'events',
+  timestamps: true,
+  admin: { hidden: true },
+  fields: [
+    field.text({ name: 'title', required: true }),
+    field.number({ name: 'seats' }),
+    field.date({ name: 'startsOn' }),
+    field.select({ name: 'kind', options: [{ label: 'Talk', value: 'talk' }, { label: 'Walk', value: 'walk' }] })
+  ]
+})
+
 const localization = {
   defaultLocale: 'en',
   locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
@@ -226,10 +240,16 @@ async function globalSetup (): Promise<() => Promise<void>> {
     await pool.sql.unsafe('INSERT INTO "pages" ("title", "slug") VALUES ($1::text::jsonb, $2)', [JSON.stringify(title), slug])
   }
 
+  await pool.sql.unsafe(generateCreateTableSql(eventsCollection))
+  await pool.sql.unsafe(
+    'INSERT INTO "events" ("title", "seats", "startsOn", "kind") VALUES ($1, $2, $3, $4)',
+    ['Harbour Talk', 40, '2026-12-01', 'talk']
+  )
+
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection],
+    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection, eventsCollection],
     secret: 'e2e-test-secret',
     localization
   })

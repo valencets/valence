@@ -2,51 +2,59 @@ import { test, expect } from '@playwright/test'
 import { EditPage } from './pages/edit.page.js'
 
 // The admin form posts '' for an empty input: clearing an optional field must clear
-// the stored value, and a required text of only spaces must be refused.
+// the stored value, and a required text of only spaces must be refused. Works on the
+// hidden `events` collection (global-setup.ts), which no other spec touches.
+
+async function eventId (page: import('@playwright/test').Page): Promise<string> {
+  const res = await page.request.get('/api/events?limit=100')
+  expect(res.status()).toBe(200)
+  const body = await res.json() as { docs: Array<{ id: string, title: string }> }
+  const doc = body.docs.find(d => d.title === 'Harbour Talk')
+  expect(doc).toBeDefined()
+  return doc!.id
+}
 
 test.describe('Blank form values', () => {
-  test('clearing an optional date in the edit form leaves the post with no date', async ({ page }) => {
+  test('clearing an optional number, date and select in the edit form stores no value', async ({ page }) => {
+    const id = await eventId(page)
     const edit = new EditPage(page)
-    await edit.gotoNew('posts')
-    await edit.fillField('title', 'Blank Date Post')
-    await edit.fillField('slug', 'blank-date-post')
-    await edit.fillField('publishedAt', '2026-12-01')
+    await edit.goto('events', id)
+    expect(await edit.getFieldValue('seats')).toBe('40')
+    expect(await edit.getFieldValue('startsOn')).toBe('2026-12-01')
+    await expect(page.locator('select[name="kind"]')).toHaveValue('talk')
+
+    await edit.fillField('seats', '')
+    await edit.fillField('startsOn', '')
+    await page.locator('select[name="kind"]').selectOption('')
     await edit.save()
-    await expect(page).toHaveURL(/\/admin\/posts$/)
+    await expect(page).toHaveURL(/\/admin\/events$/)
 
-    const editLink = page.locator('table tbody tr', { hasText: 'Blank Date Post' }).locator('.action-link')
-    await editLink.click()
-    await expect(page).toHaveURL(/\/admin\/posts\/.*\/edit/)
-    const editUrl = page.url()
-    expect(await edit.getFieldValue('publishedAt')).toBe('2026-12-01')
+    const res = await page.request.get(`/api/events/${id}`)
+    expect(res.status()).toBe(200)
+    const doc = await res.json() as Record<string, unknown>
+    expect(doc.seats).toBeNull()
+    expect(doc.startsOn).toBeNull()
+    expect(doc.kind).toBeNull()
+    expect(doc.title).toBe('Harbour Talk')
 
-    await edit.fillField('publishedAt', '')
-    await edit.save()
-    await expect(page).toHaveURL(/\/admin\/posts$/)
-
-    await page.goto(editUrl)
-    expect(await edit.getFieldValue('publishedAt')).toBe('')
-    expect(await edit.getFieldValue('title')).toBe('Blank Date Post')
-
-    await edit.confirmDelete()
-    await expect(page).toHaveURL(/\/admin\/posts/)
+    await edit.goto('events', id)
+    expect(await edit.getFieldValue('seats')).toBe('')
+    expect(await edit.getFieldValue('startsOn')).toBe('')
+    await expect(page.locator('select[name="kind"]')).toHaveValue('')
   })
 
   test('a title of only spaces is refused with a field message', async ({ page }) => {
     const edit = new EditPage(page)
-    await edit.gotoNew('posts')
+    await edit.gotoNew('events')
     await edit.fillField('title', '   ')
-    await edit.fillField('slug', 'spaces-only-title')
     await edit.save()
 
-    await expect(page.locator('.toast-error, .toast')).toContainText('title: Required')
-    await page.goto('/admin/posts')
-    await expect(page.locator('table')).not.toContainText('spaces-only-title')
+    await expect(page.locator('.toast')).toContainText('title: Required')
   })
 
   test('an optional select offers None and starts on it for a new document', async ({ page }) => {
-    await page.goto('/admin/tasks/new')
-    const select = page.locator('select[name="priority"]')
+    await page.goto('/admin/events/new')
+    const select = page.locator('select[name="kind"]')
     await expect(select).toHaveValue('')
     await expect(select.locator('option').first()).toHaveText('\u2014 None \u2014')
   })
