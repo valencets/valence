@@ -142,8 +142,9 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   site. The edit view shows autosave on drafts only, and the autosave route answers `409`
   without writing when the stored document is published. When a save is refused, the
   `<val-autosave>` indicator shows the server's reason after "Save failed" (for the `409`, that
-  autosave is off for published documents), so a draft published from another tab or by the
-  scheduler while it is open says so before the editor leaves the page.
+  autosave is off for published documents), so when a draft is published from another tab or by
+  the scheduler while it is open, the editor's next autosave says so. Nothing polls: an editor who
+  stops typing is not told.
 - cms: an edit the admin rejects (invalid CSRF token, failed validation, a failed save)
   re-renders with the document's stored status, so a published document keeps its Published
   badge and Unpublish button instead of showing as a Draft.
