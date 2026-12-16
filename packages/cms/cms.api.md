@@ -683,6 +683,7 @@ export interface HookDb {
         readonly [field: string]: SqlValue;
     }): ResultAsync<DocumentRow[], CmsError>;
     findByID(collection: string, id: string): ResultAsync<DocumentRow | null, CmsError>;
+    lock(collection: string): ResultAsync<void, CmsError>;
     update(collection: string, id: string, data: HookData): ResultAsync<DocumentRow, CmsError>;
 }
 

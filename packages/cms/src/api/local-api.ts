@@ -154,8 +154,13 @@ function runAfterChange (ctx: WriteHookContext, row: DocumentRow, id: string): R
     .map((finalRow) => finalRow as DocumentRow)
 }
 
-function createHookDb (qb: QueryBuilderFactory): HookDb {
+// First key of the two-key advisory locks taken by HookDb.lock; the second is the collection's hash
+const HOOK_LOCK_CLASS = 726152
+
+function createHookDb (qb: QueryBuilderFactory, txPool: DbPool): HookDb {
   return {
+    lock: (collection) => safeQuery<unknown[]>(txPool, `SELECT 1 FROM pg_advisory_xact_lock(${HOOK_LOCK_CLASS}, hashtext($1))`, [collection])
+      .map(() => undefined),
     findByID: (collection, id) => qb.query(collection).includeDrafts().where('id', id).first(),
     find: (collection, where) => Object.entries(where)
       .reduce((builder, [name, value]) => builder.where(name, value), qb.query(collection).includeDrafts())
@@ -428,7 +433,7 @@ export function createLocalApi (
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
             const txQb = createQueryBuilder(txPool, collections, defaultLocale)
-            const ctx: WriteHookContext = { col: col.value, id: undefined, db: createHookDb(txQb) }
+            const ctx: WriteHookContext = { col: col.value, id: undefined, db: createHookDb(txQb, txPool) }
 
             const changedData = await unwrapTx(runBeforeChange(ctx, createData))
             const filteredData = applyWriteFilter(changedData as DocumentData, args.collection, 'create')
@@ -474,7 +479,7 @@ export function createLocalApi (
               ? mergeLocalizedUpdate(txPool, col.value.slug, args.id, writeData, localizedNames, mergeLocale)
               : txQb.query(args.collection).includeDrafts().where('id', args.id).update(writeData)
 
-            const ctx: WriteHookContext = { col: col.value, id: args.id, db: createHookDb(txQb) }
+            const ctx: WriteHookContext = { col: col.value, id: args.id, db: createHookDb(txQb, txPool) }
             const changedData = await unwrapTx(runBeforeChange(ctx, updateData)) as DocumentData
 
             // Writes by ID address the row whatever its status (drafts are edited and published by ID).

@@ -29,6 +29,12 @@ export interface HookDb {
   find (collection: string, where: { readonly [field: string]: SqlValue }): ResultAsync<DocumentRow[], CmsError>
   /** Writes the given columns of one row and returns it. */
   update (collection: string, id: string, data: HookData): ResultAsync<DocumentRow, CmsError>
+  /**
+   * Locks the collection until the write's transaction ends. Another write that asks for the
+   * same lock waits, then reads what this one committed. Take it before reading rows a decision
+   * depends on (a tree move), so two writes cannot each decide on what the other is changing.
+   */
+  lock (collection: string): ResultAsync<void, CmsError>
 }
 
 export interface HookArgs {
