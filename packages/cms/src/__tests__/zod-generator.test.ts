@@ -57,6 +57,19 @@ describe('generateZodSchema()', () => {
     expect(schema.safeParse({ price: 'abc' }).success).toBe(false)
   })
 
+  it('keeps a whole-number field inside the INTEGER range, localized or not', () => {
+    const plain = generateZodSchema([field.number({ name: 'rank' })])
+    expect(plain.safeParse({ rank: 2147483647 }).success).toBe(true)
+    expect(plain.safeParse({ rank: -2147483648 }).success).toBe(true)
+    expect(plain.safeParse({ rank: 2147483648 }).success).toBe(false)
+    expect(plain.safeParse({ rank: -2147483649 }).success).toBe(false)
+    const localized = generateLocalizedSchema([field.number({ name: 'rank', localized: true })])
+    expect(localized.safeParse({ rank: { en: 3000000000 } }).success).toBe(false)
+    expect(localized.safeParse({ rank: { en: 7 } }).success).toBe(true)
+    const decimals = generateZodSchema([field.number({ name: 'price', hasDecimals: true })])
+    expect(decimals.safeParse({ price: 3000000000.5 }).success).toBe(true)
+  })
+
   it('validates boolean fields', () => {
     const fields: readonly FieldConfig[] = [
       field.boolean({ name: 'active', required: true })
@@ -120,6 +133,19 @@ describe('generateZodSchema()', () => {
     for (const at of ['2024-02-30', '2023-02-29', '2027-04-31', '2027-13-01', '2027-00-10', '2027-01-00', '0000-01-01', '2027-01-31T24:00', '2027-01-31T10:60', '2027-01-31T10:00:61', '2027-01-31T10:00+16']) {
       expect(accepts(at), at).toBe(false)
     }
+  })
+
+  it('spells an hour-only zone as +05:00 so the write can read it, and leaves other dates as sent', () => {
+    const schema = generateZodSchema([field.date({ name: 'at', required: true })])
+    const out = (at: string): unknown => {
+      const result = schema.safeParse({ at })
+      return result.success ? result.data.at : undefined
+    }
+    expect(out('2027-01-31T10:00:00+05')).toBe('2027-01-31T10:00:00+05:00')
+    expect(out('2027-01-31T10:00-03')).toBe('2027-01-31T10:00-03:00')
+    expect(out('2027-01-31')).toBe('2027-01-31')
+    expect(out('2027-01-31T10:00:00+05:30')).toBe('2027-01-31T10:00:00+05:30')
+    expect(out('2027-01-31T10:00:00Z')).toBe('2027-01-31T10:00:00Z')
   })
 
   it('validates slug fields as strings', () => {

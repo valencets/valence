@@ -133,4 +133,22 @@ describe('a localized value its column type refuses', () => {
     const good = await request.post('/api/events?locale=es').send({ name: 'ok', rank: 7, when: '2027-02-01' })
     expect(good.status).toBe(201)
   })
+
+  it('REST refuses a whole number outside the INTEGER range, localized or not', async () => {
+    const localized = await request.post('/api/events?locale=es').send({ name: 'big', rank: 3000000000 })
+    expect(localized.status).toBe(400)
+    const plain = await request.post('/api/events').send({ name: 'big', seats: 3000000000 })
+    expect(plain.status).toBe(400)
+  })
+
+  it('REST refuses a day that is not on the calendar and stores a +05 zone as that instant', async () => {
+    const localized = await request.post('/api/events?locale=es').send({ name: 'feb30', when: '2024-02-30' })
+    expect(localized.status).toBe(400)
+    const plain = await request.post('/api/events').send({ name: 'feb30', opens: '2024-02-30' })
+    expect(plain.status).toBe(400)
+    const zoned = await request.post('/api/events').send({ name: 'zoned', opens: '2027-01-31T10:00:00+05' })
+    expect(zoned.status).toBe(201)
+    const rows = await pool.sql.unsafe('SELECT "opens" FROM "events" WHERE "name" = \'zoned\'')
+    expect((rows[0]?.opens as Date).toISOString()).toBe('2027-01-31T05:00:00.000Z')
+  })
 })
