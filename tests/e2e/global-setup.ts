@@ -166,6 +166,19 @@ const eventsCollection = collection({
   ]
 })
 
+// A drafts collection for the autosave test in blank-fields.spec.ts. Hidden, and only that spec touches it.
+const memosCollection = collection({
+  slug: 'memos',
+  timestamps: true,
+  versions: { drafts: true },
+  admin: { hidden: true },
+  fields: [
+    field.text({ name: 'title', required: true }),
+    field.number({ name: 'seats' }),
+    field.date({ name: 'startsOn' })
+  ]
+})
+
 // Fields with defaults for field-defaults.spec.ts. Hidden, and only that spec touches it.
 const ticketsCollection = collection({
   slug: 'tickets',
@@ -254,17 +267,14 @@ async function globalSetup (): Promise<() => Promise<void>> {
   }
 
   await pool.sql.unsafe(generateCreateTableSql(eventsCollection))
-  await pool.sql.unsafe(
-    'INSERT INTO "events" ("title", "seats", "startsOn", "kind") VALUES ($1, $2, $3, $4)',
-    ['Harbour Talk', 40, '2026-12-01', 'talk']
-  )
+  await pool.sql.unsafe(generateCreateTableSql(memosCollection))
 
   await pool.sql.unsafe(generateCreateTableSql(ticketsCollection))
 
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection, eventsCollection, ticketsCollection],
+    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection, eventsCollection, memosCollection, ticketsCollection],
     secret: 'e2e-test-secret',
     localization
   })
