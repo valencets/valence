@@ -252,6 +252,16 @@ describe('ValAutosave', () => {
 
       expect(status.textContent).toBe('Save failed')
     })
+
+    // A field that does not validate yet keeps its stored value; the server lists it
+    it('names the fields a save left as stored', async () => {
+      const status = await failWith({
+        ok: true,
+        json: () => Promise.resolve({ success: true, savedAt: '2026-01-01T12:00:00Z', unsaved: ['title: Required', 'body: Required'] })
+      })
+
+      expect(status.textContent).toMatch(/^Saved at .+; not saved: title: Required; body: Required$/)
+    })
   })
 
   describe('telemetry', () => {
