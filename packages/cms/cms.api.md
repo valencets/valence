@@ -370,14 +370,18 @@ export function createCustomSession(pool: DbPool, tableName: string, userId: str
 // @public (undocumented)
 export function createGlobalRegistry(): GlobalRegistry;
 
-// @public (undocumented)
-export function createLocalApi(pool: DbPool, collections: CollectionRegistry, globals: GlobalRegistry, defaultLocale?: string): LocalApi;
+// @public
+export function createLocalApi(pool: DbPool, collections: CollectionRegistry, globals: GlobalRegistry, defaultLocale?: string, options?: {
+    readonly fallback?: boolean | undefined;
+}): LocalApi;
 
 // @public (undocumented)
 export function createLocalStorage(uploadDir: string): StorageAdapter;
 
-// @public (undocumented)
-export function createQueryBuilder(pool: DbPool, registry: CollectionRegistry, defaultLocale?: string): QueryBuilderFactory;
+// @public
+export function createQueryBuilder(pool: DbPool, registry: CollectionRegistry, defaultLocale?: string, options?: {
+    readonly fallback?: boolean | undefined;
+}): QueryBuilderFactory;
 
 // Warning: (ae-forgotten-export) The symbol "RateLimitConfig" needs to be exported by the entry point index.d.ts
 //
@@ -801,7 +805,6 @@ export interface LocaleConfig {
 export interface LocalizationConfig {
     // (undocumented)
     readonly defaultLocale: string;
-    // (undocumented)
     readonly fallback?: boolean | undefined;
     // (undocumented)
     readonly locales: readonly LocaleConfig[];

@@ -29,6 +29,7 @@ export interface LocaleConfig {
 export interface LocalizationConfig {
   readonly defaultLocale: string
   readonly locales: readonly LocaleConfig[]
+  /** Left out or true: a read in a locale with no value gets the default locale's value. False: it gets null. The admin always falls back, so editors can find untranslated rows. */
   readonly fallback?: boolean | undefined
 }
 
@@ -93,7 +94,7 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
     }
   }
 
-  const api = createLocalApi(config.db, collections, globals, config.localization?.defaultLocale)
+  const api = createLocalApi(config.db, collections, globals, config.localization?.defaultLocale, { fallback: config.localization?.fallback })
   const restRoutes = createRestRoutes(config.db, collections, globals, config.localization)
   const adminRoutes = createAdminRoutes(config.db, collections, { requireAuth: config.requireAuth, telemetryPool: config.telemetryPool, telemetrySiteId: config.telemetrySiteId, sessionMaxAge: config.sessionMaxAge, headTags: config.headTags, localization: config.localization })
 

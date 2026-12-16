@@ -39,7 +39,7 @@ interface FindByIDArgs {
   readonly whereClause?: WhereClause | undefined
   /** Also match drafts on versioned collections (admin lookups). Public reads leave this off. */
   readonly includeDrafts?: boolean | undefined
-  /** Read localized fields in this locale, falling back to the default locale. */
+  /** Read localized fields in this locale, falling back to the default locale unless `localization.fallback` is false. */
   readonly locale?: string | undefined
 }
 
@@ -310,13 +310,19 @@ function mapTxError (e: unknown): CmsError {
   return { code: CmsErrorCode.INTERNAL, message: e instanceof Error ? e.message : 'Transaction failed' }
 }
 
+/**
+ * `options.fallback` (default true, from `localization.fallback`): a localized read in a
+ * locale with no value gets the default locale's value; false gets null.
+ */
 export function createLocalApi (
   pool: DbPool,
   collections: CollectionRegistry,
   globals: GlobalRegistry,
-  defaultLocale?: string
+  defaultLocale?: string,
+  options?: { readonly fallback?: boolean | undefined }
 ): LocalApi {
-  const qb = createQueryBuilder(pool, collections, defaultLocale)
+  const readOptions = { fallback: options?.fallback }
+  const qb = createQueryBuilder(pool, collections, defaultLocale, readOptions)
 
   function applyReadFilter (doc: DocumentRow, collectionSlug: string): DocumentRow {
     const col = collections.get(collectionSlug)
@@ -433,7 +439,7 @@ export function createLocalApi (
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
-            const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
             const ctx: WriteHookContext = { col: col.value, id: undefined, db: createHookDb(txQb, txPool) }
 
             const changedData = await unwrapTx(runBeforeChange(ctx, createData))
@@ -474,7 +480,7 @@ export function createLocalApi (
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
-            const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
             // With a locale, localized columns merge that one locale into their JSONB; the hooks
             // around the write are the same either way.
             const write = (writeData: DocumentData): ResultAsync<DocumentRow, CmsError> => mergeLocale
@@ -512,7 +518,7 @@ export function createLocalApi (
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
-            const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
 
             const result = await unwrapTx(
               txQb.query(args.collection).includeDrafts().where('id', args.id).delete()
@@ -590,7 +596,7 @@ export function createLocalApi (
       return ResultAsync.fromPromise(
         pool.sql.begin(async (tx) => {
           const txPool = txAsPool(tx)
-          const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+          const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
 
           if (col.value.hooks) {
             return unwrapTx(executeWithHooks(

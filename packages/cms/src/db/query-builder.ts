@@ -52,6 +52,8 @@ interface QueryState {
   readonly searchLanguage: string
   readonly locale: string | null
   readonly defaultLocale: string | null
+  /** Read the default locale's value where the asked locale has none (`localization.fallback`). */
+  readonly fallback: boolean
   readonly localizedFields: ReadonlySet<string>
   /** SQL type for localized fields whose value is not text (number, boolean, date). */
   readonly localizedTypes: ReadonlyMap<string, string>
@@ -100,9 +102,10 @@ function escapeLocale (code: string): string {
 }
 
 function localeExtract (state: QueryState, locale: string, f: string): string {
-  const safeLocale = escapeLocale(locale)
-  const safeDefault = escapeLocale(state.defaultLocale ?? locale)
-  const text = `COALESCE("${f}"->>'${safeLocale}', "${f}"->>'${safeDefault}')`
+  const own = `"${f}"->>'${escapeLocale(locale)}'`
+  const text = state.fallback
+    ? `COALESCE(${own}, "${f}"->>'${escapeLocale(state.defaultLocale ?? locale)}')`
+    : own
   // ->> yields text: cast back to the column's own type so numbers sort and compare as numbers.
   // JSONB can hold a value the type refuses (1.5 in an integer field); a plain cast would fail
   // the whole query, so such a value reads as null instead.
@@ -449,7 +452,16 @@ export interface QueryBuilderFactory {
   query (slug: string): CollectionQueryBuilder
 }
 
-export function createQueryBuilder (pool: DbPool, registry: CollectionRegistry, defaultLocale?: string): QueryBuilderFactory {
+/**
+ * `options.fallback` (default true): a localized read in a locale with no value gets the
+ * default locale's value; false gets null.
+ */
+export function createQueryBuilder (
+  pool: DbPool,
+  registry: CollectionRegistry,
+  defaultLocale?: string,
+  options?: { readonly fallback?: boolean | undefined }
+): QueryBuilderFactory {
   return {
     query (slug: string): CollectionQueryBuilder {
       return createBuilder(pool, registry, {
@@ -465,6 +477,7 @@ export function createQueryBuilder (pool: DbPool, registry: CollectionRegistry, 
         searchLanguage: 'english',
         locale: null,
         defaultLocale: defaultLocale ?? null,
+        fallback: options?.fallback !== false,
         localizedFields: new Set<string>(),
         localizedTypes: new Map<string, string>()
       })

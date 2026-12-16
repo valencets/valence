@@ -33,6 +33,7 @@ export interface RestRouteEntry {
 interface LocalizationParam {
   readonly defaultLocale: string
   readonly locales: readonly { readonly code: string }[]
+  readonly fallback?: boolean | undefined
 }
 
 interface AuthenticatedUser {
@@ -294,7 +295,7 @@ export function createRestRoutes (
   globals: GlobalRegistry,
   localization?: LocalizationParam
 ): Map<string, RestRouteEntry> {
-  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale)
+  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale, { fallback: localization?.fallback })
   const routes = new Map<string, RestRouteEntry>()
   const validLocaleCodes = localization
     ? new Set(localization.locales.map(l => l.code))

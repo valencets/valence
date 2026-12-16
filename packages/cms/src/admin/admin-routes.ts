@@ -172,6 +172,8 @@ export function createAdminRoutes (
   const headTags = options.headTags
   const globals = createGlobalRegistry()
   const localization = options.localization
+  // No `fallback` option on purpose: the admin list always shows the default locale's value
+  // where a translation is missing, so an editor can still find and open the untranslated row.
   const api = createLocalApi(pool, collections, globals, localization?.defaultLocale)
   const localeCodes = new Set(localization?.locales.map(l => l.code) ?? [])
   const csrf = createAdminCsrfStore()
