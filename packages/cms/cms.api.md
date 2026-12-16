@@ -490,7 +490,6 @@ export interface FieldBaseConfig {
     readonly access?: FieldAccess | undefined;
     // (undocumented)
     readonly condition?: ((data: Record<string, string>) => boolean) | undefined;
-    // (undocumented)
     readonly defaultValue?: string | number | boolean | null | undefined;
     // (undocumented)
     readonly hidden?: boolean | undefined;
