@@ -5,7 +5,7 @@ import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // #376: with versions.drafts, a document saved as a draft must be reachable again by ID
 // (open, edit, publish, delete) and listed in the admin. Public reads stay published-only.
@@ -47,7 +47,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [postsCollection], requireAuth: false })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -59,7 +59,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "posts"')

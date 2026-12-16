@@ -3,7 +3,7 @@ import { createPool, closePool } from '@valencets/db'
 import type { DbPool } from '@valencets/db'
 import { buildCms, collection, field, generateCreateTableSql } from '@valencets/cms'
 import type { CmsInstance } from '@valencets/cms'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // With localization on, localized text columns are JSONB. The search trigger wrote
 // COALESCE(<jsonb>, ''), which Postgres rejects, so no localized row could be saved.
@@ -39,7 +39,7 @@ beforeAll(async () => {
   })
   if (built.isErr()) throw new Error(built.error.message)
   cms = built.value
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await closePool(pool)
@@ -50,7 +50,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 describe('localized collections in real Postgres', () => {
   it('saves a localized row, adds a translation and finds it by a word from either locale', async () => {

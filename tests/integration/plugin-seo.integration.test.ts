@@ -7,7 +7,7 @@ import type { CmsConfig } from '@valencets/cms'
 import { seoPlugin } from '@valencets/plugin-seo'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // plugin-seo's auto-title is a collection beforeChange hook. It used to write a "seo.metaTitle"
 // key and never run; now it fills the seo group's metaTitle in the JSONB column.
@@ -46,7 +46,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [postsCollection] })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -58,7 +58,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "posts"')

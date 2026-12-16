@@ -9,7 +9,7 @@ import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // #390: an upload from the admin stored the multipart envelope as a file, created no
 // document, and put the string "upload" in the media field, which then failed to save.
@@ -87,7 +87,7 @@ beforeAll(async () => {
   uploadDir = mkdtempSync(join(tmpdir(), 'valence-media-integ-'))
   app = await startTestApp({ pool, collections: [users, media, posts], uploadDir, requireAuth: false })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -100,7 +100,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "posts"')

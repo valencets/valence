@@ -6,7 +6,7 @@ import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // A localized column is JSONB; read in a locale it came out as text, so a number sorted as
 // text (10, 2, 9) and a boolean filter compared text with a boolean (500).
@@ -59,7 +59,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [ranked], requireAuth: false, localization })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -71,7 +71,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 function names (body: { docs: Array<{ name: string }> }): string[] {
   return body.docs.map(d => d.name)

@@ -7,7 +7,7 @@ import type { CmsConfig, HookArgs, HookData } from '@valencets/cms'
 import { nestedDocsPlugin } from '@valencets/plugin-nested-docs'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // The plugin's tree lock must be taken before the user's beforeChange hooks. A user hook that
 // writes the parent row through args.db holds that row's lock; if it then waited for the tree
@@ -64,13 +64,13 @@ beforeAll(async () => {
   await pool.sql.unsafe(generateCreateTableSql(pages))
   app = await startTestApp({ pool, collections: [pages], requireAuth: false })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
   await closePool(pool)
   await dropTestDb()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 describe('nested-docs lock order with a user beforeChange hook that writes', () => {
   it('a child edit and a parent rename at once both succeed', async () => {

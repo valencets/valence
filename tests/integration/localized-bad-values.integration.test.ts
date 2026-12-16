@@ -5,7 +5,7 @@ import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // A localized column is JSONB, so it can hold a value its type refuses: 1.5 in an integer
 // field, words in a date field. Read in a locale, that one row used to fail the cast and turn
@@ -63,7 +63,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [events], requireAuth: false, localization })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -75,7 +75,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 interface Row { name: string, rank: unknown, when: unknown, featured: unknown }
 

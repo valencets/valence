@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import postgres from 'postgres'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
-import { createAdminSql, getTestDbConfig, isTestPostgresRunning } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, isTestPostgresRunning, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // The real CLI against real Postgres: a draft whose publish_at has passed
 // must be published while `valence start` or `valence dev` runs, and the
@@ -120,7 +120,7 @@ describe.skipIf(!isTestPostgresRunning())('scheduled publish under the valence C
     await admin.unsafe(`CREATE DATABASE ${DB}`)
     await admin.end()
     dir = mkdtempSync(join(tmpdir(), 'valence-sched-cli-'))
-  })
+  }, DB_HOOK_TIMEOUT_MS)
 
   afterEach(async () => {
     if (running && running.child.exitCode === null) running.child.kill('SIGKILL')

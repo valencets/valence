@@ -4,7 +4,7 @@ import type { DbPool } from '@valencets/db'
 import { field, store } from '@valencets/store'
 import { PostgresStateHolder, handleMutation } from '@valencets/store/server'
 import type { StorePool } from '@valencets/store/server'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 const TEST_DB = 'valence_store_persistence_test'
 
@@ -64,7 +64,7 @@ beforeAll(async () => {
       return await pool.sql.unsafe(text ?? '', [...params])
     }
   }
-}, 60_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await closePool(pool)
@@ -76,7 +76,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-})
+}, DB_HOOK_TIMEOUT_MS)
 
 describe('PostgresStateHolder against a real driver', () => {
   it('stores state as a queryable jsonb object, not a double-encoded string', async () => {

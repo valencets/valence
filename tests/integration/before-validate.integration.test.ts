@@ -7,7 +7,7 @@ import { collection, field, generateCreateTableSql } from '@valencets/cms'
 import type { HookArgs, HookData } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // The README's slug example: a beforeValidate hook fills a required field. The REST API and the
 // admin used to validate the body first, so a request without the field was refused before the
@@ -88,7 +88,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [posts, pages], requireAuth: false })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -100,7 +100,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "posts"')

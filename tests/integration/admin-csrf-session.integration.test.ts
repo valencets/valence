@@ -5,7 +5,7 @@ import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql, hashPassword } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // Quinn's probe, in real Postgres: a token from the public login page, or from another
 // signed-in browser, must not delete a post in this session.
@@ -65,7 +65,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [posts], requireAuth: true })
   request = supertest(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -77,7 +77,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "posts"')

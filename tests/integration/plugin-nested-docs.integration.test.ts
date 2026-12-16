@@ -7,7 +7,7 @@ import type { CmsConfig } from '@valencets/cms'
 import { nestedDocsPlugin } from '@valencets/plugin-nested-docs'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // plugin-nested-docs keeps each page's breadcrumb trail (root first, the page last) in a JSONB
 // column from a collection afterChange hook, which used to never run.
@@ -46,7 +46,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [pagesCollection] })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -58,7 +58,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "pages"')

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { createPool, closePool } from '@valencets/db'
 import type { DbPool } from '@valencets/db'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 const TEST_DB = 'valence_telemetry_integration_test'
 
@@ -65,7 +65,7 @@ beforeAll(async () => {
   pool = createPool(getTestDbConfig(TEST_DB))
 
   await pool.sql.unsafe(INIT_SQL)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await closePool(pool)
@@ -78,7 +78,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('TRUNCATE TABLE "events", "daily_summaries", "sessions" CASCADE')

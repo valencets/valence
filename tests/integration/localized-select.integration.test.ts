@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import postgres from 'postgres'
 import { buildCms, collection, field, generateCreateTableSql, generateSchemaSyncSql } from '@valencets/cms'
 import { closePool, createPool } from '@valencets/db'
-import { createAdminSql, getTestDbConfig, isTestPostgresRunning } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, isTestPostgresRunning, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // A select's option check is `CHECK ("x" IN (...))`. When the field is localized the
 // column is JSONB, and that check made the generated SQL unusable: CREATE TABLE failed
@@ -53,7 +53,7 @@ describe.skipIf(!isTestPostgresRunning())('localized select columns in real Post
     await admin.unsafe(`CREATE DATABASE ${DB}`)
     await admin.end()
     sql = postgres({ ...getTestDbConfig(DB), onnotice: () => {} })
-  }, 30_000)
+  }, DB_HOOK_TIMEOUT_MS)
 
   afterAll(async () => {
     await sql.end()
@@ -61,7 +61,7 @@ describe.skipIf(!isTestPostgresRunning())('localized select columns in real Post
     await admin`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ${DB} AND pid <> pg_backend_pid()`
     await admin.unsafe(`DROP DATABASE IF EXISTS ${DB}`)
     await admin.end()
-  }, 30_000)
+  }, DB_HOOK_TIMEOUT_MS)
 
   it('creates a fresh table and holds each locale value to the options', async () => {
     await resetSchema(sql)

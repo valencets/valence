@@ -5,7 +5,7 @@ import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql, startPublishScheduler, createCollectionRegistry } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // publish_at could only be set through the Local API: REST stripped it and the
 // admin form had no input. Real Postgres, real HTTP: a schedule set through
@@ -65,7 +65,7 @@ beforeAll(async () => {
 
   app = await startTestApp({ pool, collections: [postsCollection, notesCollection], requireAuth: false })
   request = supertest.agent(app.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await app.close()
@@ -74,7 +74,7 @@ afterAll(async () => {
   await adminSql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ${TEST_DB} AND pid <> pg_backend_pid()`
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "posts"')

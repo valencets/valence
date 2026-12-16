@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import postgres from 'postgres'
-import { createAdminSql, getTestDbConfig, isTestPostgresRunning } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, isTestPostgresRunning, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 // The real CLI against real Postgres. An app turns on localization in
 // valence.config.ts and adds a collection; `valence migrate:generate` must
@@ -131,13 +131,13 @@ describe.skipIf(!isTestPostgresRunning())('valence migrate:generate with localiz
     writeFileSync(join(dir, 'migrations', '001-init.sql'), INIT_SQL)
     writeFileSync(join(dir, 'valence.config.ts'), CONFIG)
     sql = postgres({ host: db.host, port: db.port, database: DB, username: db.username, password: db.password, max: 2 })
-  })
+  }, DB_HOOK_TIMEOUT_MS)
 
   afterAll(async () => {
     server?.kill('SIGKILL')
     await sql?.end()
     if (dir !== '') rmSync(dir, { recursive: true, force: true })
-  })
+  }, DB_HOOK_TIMEOUT_MS)
 
   it('refuses to generate while a migration file is not applied yet', () => {
     const r = cli(dir, 'migrate:generate', 'localize')
@@ -226,12 +226,12 @@ describe.skipIf(!isTestPostgresRunning())('valence migrate:generate on a fresh i
   beforeAll(async () => {
     await dropDatabases()
     parent = mkdtempSync(join(tmpdir(), 'valence-init-gen-'))
-  })
+  }, DB_HOOK_TIMEOUT_MS)
 
   afterAll(async () => {
     await dropDatabases()
     if (parent !== '') rmSync(parent, { recursive: true, force: true })
-  })
+  }, DB_HOOK_TIMEOUT_MS)
 
   it('finds nothing to generate', async () => {
     // Project name, database, host, port, user, password, server port,
