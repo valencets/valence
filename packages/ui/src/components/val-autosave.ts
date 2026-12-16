@@ -32,9 +32,36 @@ function buildFormBody (form: HTMLFormElement, csrfToken: string): string {
   return params.toString()
 }
 
+interface AutosaveReply {
+  readonly success: boolean
+  readonly savedAt?: string | undefined
+  readonly error?: string | undefined
+}
+
+// A refused save keeps the server's reason (409: autosave is off for published
+// documents) so the editor learns it before leaving the page. A body that is
+// not JSON leaves the plain "Save failed".
+function readReply (res: Response): Promise<AutosaveReply> {
+  if (res.ok) return res.json() as Promise<AutosaveReply>
+  return Promise.resolve()
+    .then(() => res.json() as Promise<Partial<AutosaveReply> | null>)
+    .then(
+      (json): AutosaveReply => ({ success: false, error: typeof json?.error === 'string' ? json.error : undefined }),
+      (): AutosaveReply => ({ success: false })
+    )
+}
+
 function formatTime (isoString: string): string {
   const date = new Date(isoString)
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+// detail is the save time for "saved" and the server's reason for "error".
+function statusText (state: AutosaveState, detail: string | undefined): string {
+  if (detail === undefined) return AUTOSAVE_STATES[state]
+  if (state === 'saved') return `Saved at ${detail}`
+  if (state === 'error') return `${AUTOSAVE_STATES.error}: ${detail}`
+  return AUTOSAVE_STATES[state]
 }
 
 export class ValAutosave extends ValElement {
@@ -82,13 +109,11 @@ export class ValAutosave extends ValElement {
     return this.currentState
   }
 
-  private setState (state: AutosaveState, timestamp?: string): void {
+  private setState (state: AutosaveState, detail?: string): void {
     this.currentState = state
     this.setAttribute('data-state', state)
     if (this.statusEl !== null) {
-      this.statusEl.textContent = state === 'saved' && timestamp !== undefined
-        ? `Saved at ${timestamp}`
-        : AUTOSAVE_STATES[state]
+      this.statusEl.textContent = statusText(state, detail)
     }
     this.emitInteraction('state-change', { state })
   }
@@ -111,12 +136,9 @@ export class ValAutosave extends ValElement {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body
-    }).then((res) => {
-      if (!res.ok) return { success: false } as { success: boolean; savedAt?: string }
-      return res.json() as Promise<{ success: boolean; savedAt?: string }>
-    }).then((json) => {
+    }).then(readReply).then((json) => {
       if (!json.success) {
-        this.setState('error')
+        this.setState('error', typeof json.error === 'string' && json.error !== '' ? json.error : undefined)
         return
       }
       const savedAt = json.savedAt ?? new Date().toISOString()
