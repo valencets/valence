@@ -44,4 +44,13 @@ describe('loadUiComponents()', () => {
     expect(result.isErr()).toBe(true)
     expect(document.querySelector('[role="alert"]')).not.toBeNull()
   })
+
+  it('shows the message once when loading fails twice', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const fail = (): Promise<{ registerAll: () => void }> => Promise.reject(new Error('offline'))
+    await loadUiComponents(fail, document)
+    await loadUiComponents(fail, document)
+
+    expect(document.querySelectorAll('[data-admin-load-error]')).toHaveLength(1)
+  })
 })
