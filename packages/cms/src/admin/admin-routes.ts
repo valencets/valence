@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { ResultAsync, fromThrowable, ok } from '@valencets/resultkit'
+import { ResultAsync, err, fromThrowable, ok } from '@valencets/resultkit'
 import type { Result } from '@valencets/resultkit'
 
 import type { CmsError } from '../schema/types.js'
@@ -117,6 +117,28 @@ interface FormSnapshot {
 function stripUndefined (data: DocumentData): DocumentData {
   const entries = Object.entries(data).filter((pair): pair is [string, Exclude<DocumentData[string], undefined>] => pair[1] !== undefined)
   return Object.fromEntries(entries) as DocumentData
+}
+
+interface AutosaveData {
+  readonly data: DocumentData
+  readonly unsaved: readonly string[]
+}
+
+function formatIssue (issue: { readonly path: readonly PropertyKey[], readonly message: string }): string {
+  return `${issue.path.map(String).join('.')}: ${issue.message}`
+}
+
+// Autosave runs while the editor types, so a field that does not validate yet (a title cleared
+// to retype it) keeps its stored value and the fields that do validate are saved. Writing the
+// raw form strings instead sent '' to number and date columns and failed the whole save.
+function autosaveData (schema: ReturnType<typeof generateConditionalPartialSchema>, data: DocumentData): Result<AutosaveData, string> {
+  const first = schema.safeParse(data)
+  if (first.success) return ok({ data: stripUndefined(first.data as DocumentData), unsaved: [] })
+  const refused = new Set(first.error.issues.map((issue) => String(issue.path[0] ?? '')))
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !refused.has(key)))
+  const second = schema.safeParse(rest)
+  if (!second.success) return err(second.error.issues.map(formatIssue).join('; '))
+  return ok({ data: stripUndefined(second.data as DocumentData), unsaved: first.error.issues.map(formatIssue) })
 }
 
 // The form posts publish_at as a zone-less datetime-local value, read as UTC.
@@ -961,16 +983,26 @@ export function createAdminRoutes (
             return
           }
           const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(hooked.value))
-          const validation = zodSchema.safeParse(hooked.value)
-          const saveData = validation.success
-            ? stripUndefined(validation.data as DocumentData)
-            : stripUndefined(hooked.value as DocumentData)
+          const parsed = autosaveData(zodSchema, hooked.value as DocumentData)
+          if (parsed.isErr()) {
+            res.writeHead(400)
+            res.end(JSON.stringify({ success: false, error: parsed.error }))
+            return
+          }
+          const { data: saveData, unsaved } = parsed.value
+          // The reply names what was left as stored so the editor sees it before leaving
+          const reply = unsaved.length > 0 ? { unsaved } : {}
+          if (Object.keys(saveData).length === 0) {
+            res.writeHead(200)
+            res.end(JSON.stringify({ success: true, savedAt: new Date().toISOString(), ...reply }))
+            return
+          }
           const result = await api.update({ collection: col.slug, id, data: saveData, locale: requestLocale(req, col), skipBeforeValidate: true })
           result.match(
             () => {
               const savedAt = new Date().toISOString()
               res.writeHead(200)
-              res.end(JSON.stringify({ success: true, savedAt }))
+              res.end(JSON.stringify({ success: true, savedAt, ...reply }))
             },
             (err) => {
               res.writeHead(500)
