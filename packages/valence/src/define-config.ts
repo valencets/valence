@@ -135,7 +135,8 @@ export interface ValenceConfig {
   readonly graphql?: boolean | undefined
   /** Publishes drafts whose `publish_at` has passed. `valence dev` and `valence start`
    *  run it when a collection has `versions: { drafts: true }`; `enabled: false` turns it
-   *  off (for example when another process publishes). Checks every 60 s by default. */
+   *  off (for example when another process publishes). Checks every 60 s by default;
+   *  `intervalMs` takes 1000 (one second) to 86 400 000 (one day). */
   readonly scheduledPublish?: {
     readonly enabled?: boolean | undefined
     readonly intervalMs?: number | undefined
@@ -272,8 +273,9 @@ const configSchema = z.object({
   }).optional(),
   scheduledPublish: z.object({
     enabled: z.boolean().optional(),
-    // Each check is one UPDATE per drafts collection; under a second is a busy loop.
-    intervalMs: z.number().int().min(1000).optional()
+    // Each check is one UPDATE per drafts collection; under a second is a busy loop. Over a day
+    // is not a schedule, and Node runs a delay above 2^31-1 ms (about 24.8 days) every 1 ms.
+    intervalMs: z.number().int().min(1000).max(86_400_000).optional()
   }).optional()
 })
 
