@@ -106,4 +106,23 @@ describe('startPublishScheduler() failures', () => {
 
     expect(error).toHaveBeenCalledTimes(2)
   })
+
+  // The timer runs at most every 2^31-1 ms; the log must name the delay it
+  // really waits, not the larger interval it was given.
+  it('names the capped retry delay when the interval is longer than the timer allows', async () => {
+    vi.useFakeTimers()
+    const errors: string[] = []
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')) })
+    const pool = makeMockPool()
+    vi.mocked((pool.sql as MockSql).unsafe).mockImplementation(() => Promise.reject(new Error('down')))
+    const registry = createCollectionRegistry()
+    registry.register(collection({ slug: 'posts', fields: [field.text({ name: 'title' })], versions: { drafts: true } }))
+    const handle = startPublishScheduler(pool, registry, 3_000_000_000)
+
+    await vi.advanceTimersByTimeAsync(2_147_483_647)
+    handle.stop()
+
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('retrying every 2147483.647s')
+  })
 })
