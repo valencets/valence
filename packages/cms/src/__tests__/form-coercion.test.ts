@@ -36,12 +36,12 @@ describe('form value coercion via Zod schemas', () => {
     expect(result.success).toBe(false)
   })
 
-  it('strips empty date string to undefined for optional date fields', () => {
+  it('turns an empty date string into null for optional date fields', () => {
     const schema = generateZodSchema([field.date({ name: 'publishedAt' })])
     const result = schema.safeParse({ publishedAt: '' })
     expect(result.success).toBe(true)
     if (result.success) {
-      expect(result.data.publishedAt).toBeUndefined()
+      expect(result.data.publishedAt).toBeNull()
     }
   })
 

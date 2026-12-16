@@ -13,7 +13,7 @@ describe('generateZodSchema()', () => {
     expect(valid.success).toBe(true)
 
     const invalid = schema.safeParse({ title: '' })
-    expect(invalid.success).toBe(true) // empty string is valid text, required means "present"
+    expect(invalid.success).toBe(false) // a required text must not be blank
   })
 
   it('rejects missing required fields', () => {
@@ -243,7 +243,7 @@ describe('generatePartialSchema()', () => {
 })
 
 describe('UUID field empty string handling', () => {
-  it('accepts empty string for optional relation field (converts to undefined)', () => {
+  it('accepts empty string for optional relation field (converts to null)', () => {
     const fields: readonly FieldConfig[] = [
       field.relation({ name: 'category', relationTo: 'categories' })
     ]
@@ -261,7 +261,7 @@ describe('UUID field empty string handling', () => {
     expect(result.success).toBe(false)
   })
 
-  it('accepts empty string for optional media field (converts to undefined)', () => {
+  it('accepts empty string for optional media field (converts to null)', () => {
     const fields: readonly FieldConfig[] = [
       field.media({ name: 'image', relationTo: 'media' })
     ]
@@ -498,7 +498,7 @@ describe('generateConditionalPartialSchema()', () => {
 })
 
 describe('Email field empty string handling', () => {
-  it('accepts empty string for optional email field (converts to undefined)', () => {
+  it('accepts empty string for optional email field (converts to null)', () => {
     const fields: readonly FieldConfig[] = [
       field.email({ name: 'contact' })
     ]
