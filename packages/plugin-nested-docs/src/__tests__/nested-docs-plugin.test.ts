@@ -11,6 +11,7 @@ const makeConfig = (collections: CmsConfig['collections']): CmsConfig => ({
 })
 
 type Row = { readonly id: string, readonly [key: string]: HookValue }
+type BreadcrumbList = Array<{ id: string, label: string }>
 
 interface FakeDb extends HookDb {
   readonly rows: Map<string, Row>
@@ -209,9 +210,21 @@ describe('nestedDocsPlugin', () => {
 
     it('says a chain deeper than 100 levels is too deep, not a loop', async () => {
       const chain: Row[] = Array.from({ length: 102 }, (_, i) => ({ id: `p${i}`, title: `P${i}`, parent: i === 0 ? null : `p${i - 1}` }))
+      await expect(runHook(fakeDb(chain), 'p101')).rejects.toThrow(/deeper than 100/)
+      // p100 alone: with p101 below it, saving p100 for the first time would put p101 past the limit
+      await expect(runHook(fakeDb(chain.slice(0, 101)), 'p100')).resolves.toBeDefined()
+    })
+
+    it('still renames a page in a tree that is already too deep below it, since the rename deepens nothing', async () => {
+      const chain: Row[] = []
+      for (let i = 0; i < 103; i++) {
+        const above = chain[i - 1]?.breadcrumbs as BreadcrumbList | undefined
+        chain.push({ id: `p${i}`, title: `P${i}`, parent: i === 0 ? null : `p${i - 1}`, breadcrumbs: [...(above ?? []), { id: `p${i}`, label: `P${i}` }] })
+      }
       const db = fakeDb(chain)
-      await expect(runHook(db, 'p101')).rejects.toThrow(/deeper than 100/)
-      await expect(runHook(db, 'p100')).resolves.toBeDefined()
+      db.rows.set('p50', { ...chain[50]!, title: 'Renamed' })
+      await expect(runHook(db, 'p50')).resolves.toBeDefined()
+      expect((db.rows.get('p102')?.breadcrumbs as BreadcrumbList)[50]).toEqual({ id: 'p50', label: 'Renamed' })
     })
 
     it('refuses a move that would put a page below it deeper than 100 levels, naming that page', async () => {
