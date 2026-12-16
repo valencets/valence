@@ -228,7 +228,8 @@ A draft with a `publish_at` timestamp is published once that time passes, by
 `startPublishScheduler(pool, cms.collections, intervalMs)`. `valence dev` and `valence start` run it
 for you (every 60 s; `scheduledPublish: { enabled: false }` in `valence.config.ts` turns it off,
 `intervalMs` changes the interval); an app that calls `buildCms` itself starts it and calls
-`stop()` on shutdown. Set `publish_at` through the Local API (`create` or `update` with
+`stop()` on shutdown. It publishes with one `UPDATE` per collection, so the publish
+hooks do not run and no revision is written. Set `publish_at` through the Local API (`create` or `update` with
 `draft: true`); the REST validators and the admin form do not accept it yet.
 
 ### Auth Endpoints (when `auth: true` collection exists)

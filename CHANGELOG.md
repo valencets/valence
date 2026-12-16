@@ -86,11 +86,14 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 
 ### Fixes and additions
 
-- valence: `valence dev` and `valence start` publish drafts whose `publish_at` has passed. The
-  cms publish scheduler existed but nothing started it, so the date was stored and ignored. It runs
+- valence: `valence dev` and `valence start` publish drafts whose `publish_at` has passed. The cms
+  publish scheduler existed but nothing started it, so the date was stored and ignored. It runs
   when a collection has `versions: { drafts: true }`, checks every 60 s, and stops on shutdown;
   `scheduledPublish: { enabled: false }` in `valence.config.ts` turns it off and `intervalMs` sets
-  the interval.
+  the interval (one second to one day). The scheduler publishes with one `UPDATE` per collection:
+  it does not run the `beforePublish`/`afterPublish` hooks and writes no revision. On upgrade,
+  drafts whose `publish_at` already passed while nothing ran go live within the first interval
+  after the server starts; clear their `publish_at` first if they should stay drafts.
 - cms: the admin list and array controls work under the admin CSP (#388): the status filter
   queries `_status` and stays marked, filters on names that are not columns are ignored instead
   of emptying the list, `?view=grid` shows the grid on upload collections, select filters and the
