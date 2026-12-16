@@ -131,7 +131,10 @@ makes a page its own ancestor fails (REST answers 400 with the reason) and chang
 writes to a collection take turns (the plugin's `beforeChange` hook takes `args.db.lock`, ahead
 of the collection's own `beforeChange` hooks), so two opposite moves at once cannot both pass, and
 a hook of yours that writes through `args.db` cannot deadlock with a tree write. A chain deeper than 100 levels, or a move or rename that would
-rewrite more than 10,000 pages below it, is refused with a message saying so. Rows saved before
+rewrite more than 10,000 pages below it, is refused with a message saying so. A move that would
+put any page below it past 100 levels is refused too (REST 400, "moving it would put <id> deeper
+than 100 levels"); it used to succeed, and that page's next save then failed. Renames, which
+deepen nothing, still go through in a tree that is already too deep. Rows saved before
 this version keep their old breadcrumbs until they or an ancestor are saved again. A localized
 label is read in the config's default locale, or, without text there, the first text stored
 (JSONB orders locale codes by length, then alphabetically).
