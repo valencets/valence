@@ -503,7 +503,7 @@ export function createAdminRoutes (
         // Localized columns are JSONB; read them as text in the default locale for the labels
         const recentResult = await api.find({ collection: col.slug, limit: 5, locale: localization?.defaultLocale })
         const recent = recentResult.match(
-          (rows) => rows as Array<{ id: string; [key: string]: string | number | boolean | null }>,
+          (rows) => rows as Array<{ id: string; [key: string]: string | number | boolean | Date | null }>,
           () => []
         )
         return {
@@ -566,7 +566,7 @@ export function createAdminRoutes (
 
         const result = await api.find(findArgs)
 
-        type DocRow = { id: string; [key: string]: string | number | boolean | null }
+        type DocRow = { id: string; [key: string]: string | number | boolean | Date | null }
         let docs: readonly DocRow[] = []
         let pagination: ListViewPagination | undefined
 

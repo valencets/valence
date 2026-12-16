@@ -3,10 +3,12 @@ import type { CollectionConfig } from '../schema/collection.js'
 import type { FieldConfig, SelectFieldConfig, BooleanFieldConfig } from '../schema/field-types.js'
 import { hasLocalizedFields } from '../schema/field-utils.js'
 import { escapeHtml } from './escape.js'
+import { formatDateValue } from './format-date.js'
 
+// Date and timestamp columns come back from Postgres as Date objects
 export interface DocumentRow {
   readonly id: string
-  readonly [key: string]: string | number | boolean | null
+  readonly [key: string]: string | number | boolean | Date | null
 }
 
 export interface ListViewPagination {
@@ -205,17 +207,23 @@ function renderLocaleSelector (args: ListViewArgs): string {
   </select>`
 }
 
-function resolveCellValue (raw: string | number | boolean | null, localized: boolean | undefined, localeConfig: ListViewLocaleConfig | undefined): string {
-  if (localized && localeConfig && raw !== null && raw !== undefined) {
-    if (typeof raw === 'string') {
-      const parsed = safeParseJson(raw)
-      // Only a locale map; a title that is itself JSON text ("2024", "[1]") shows as written
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return String(parsed[localeConfig.currentLocale] ?? '')
-      }
+function resolveRawCell (raw: string | number | boolean | Date | null, localized: boolean | undefined, localeConfig: ListViewLocaleConfig | undefined): string | number | boolean | Date | null {
+  if (localized && localeConfig && typeof raw === 'string') {
+    const parsed = safeParseJson(raw)
+    // Only a locale map; a title that is itself JSON text ("2024", "[1]") shows as written
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return String(parsed[localeConfig.currentLocale] ?? '')
     }
   }
-  return String(raw ?? '')
+  return raw
+}
+
+function resolveCellValue (raw: string | number | boolean | Date | null, f: FieldConfig, localeConfig: ListViewLocaleConfig | undefined): string {
+  const value = resolveRawCell(raw, f.localized, localeConfig)
+  if (value instanceof Date || (f.type === 'date' && typeof value === 'string' && value !== '')) {
+    return formatDateValue(value)
+  }
+  return String(value ?? '')
 }
 
 function resolveDisplayFields (args: ListViewArgs): readonly FieldConfig[] {
@@ -282,7 +290,7 @@ function renderTable (args: ListViewArgs): string {
   }).join('')
   const rows = docs.map(doc => {
     const cells = displayFields.map(f => {
-      const cellValue = resolveCellValue(doc[f.name] ?? null, f.localized, args.localeConfig)
+      const cellValue = resolveCellValue(doc[f.name] ?? null, f, args.localeConfig)
       return `<td>${escapeHtml(cellValue)}</td>`
     }).join('')
     const safeId = escapeHtml(doc.id)

@@ -1,9 +1,11 @@
 import { escapeHtml } from './escape.js'
+import { formatTimestamp } from './format-date.js'
 
 interface RevisionSummary {
   readonly id: string
   readonly revision_number: number
-  readonly created_at: string
+  // A Date straight from Postgres
+  readonly created_at: string | Date
 }
 
 type DiffData = Record<string, string | number | boolean | null>
@@ -18,7 +20,7 @@ export function renderRevisionList (collectionSlug: string, documentId: string, 
   }
 
   const rows = revisions.map(r => {
-    const date = new Date(r.created_at).toLocaleString()
+    const date = formatTimestamp(r.created_at)
     return `<tr><td><a href="/admin/${safeSlug}/${safeId}/history/${r.revision_number}">Revision ${r.revision_number}</a></td><td>${escapeHtml(date)}</td></tr>`
   }).join('\n')
 
