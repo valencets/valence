@@ -93,14 +93,26 @@ function escapeLocale (code: string): string {
   return code.replace(/'/g, "''")
 }
 
+function localeExtract (state: QueryState, locale: string, f: string): string {
+  const safeLocale = escapeLocale(locale)
+  const safeDefault = escapeLocale(state.defaultLocale ?? locale)
+  return `COALESCE("${f}"->>'${safeLocale}', "${f}"->>'${safeDefault}')`
+}
+
+/**
+ * The SQL for a column in WHERE and ORDER BY. With a locale, a localized column means its
+ * text in that locale: the bare name is ambiguous against the `AS "<name>"` extract in the
+ * select list, and comparing the JSONB object with a text value never matches.
+ */
+function columnSql (state: QueryState, f: string): string {
+  if (state.locale === null || !state.localizedFields.has(f)) return `"${f}"`
+  return localeExtract(state, state.locale, f)
+}
+
 function buildLocaleExtracts (state: QueryState): string {
-  if (state.locale === null || state.localizedFields.size === 0) return ''
-  const defaultLocale = state.defaultLocale ?? state.locale
-  const safeLocale = escapeLocale(state.locale)
-  const safeDefault = escapeLocale(defaultLocale)
-  return [...state.localizedFields].map(f =>
-    `COALESCE("${f}"->>'${safeLocale}', "${f}"->>'${safeDefault}') AS "${f}"`
-  ).join(', ')
+  const locale = state.locale
+  if (locale === null || state.localizedFields.size === 0) return ''
+  return [...state.localizedFields].map(f => `${localeExtract(state, locale, f)} AS "${f}"`).join(', ')
 }
 
 function buildSelectSql (state: QueryState, table: string): string {
@@ -133,7 +145,7 @@ function buildWhereSql (state: QueryState): string {
   }
 
   const renderWhere = (w: WhereEntry): string => {
-    const col = `"${w.field}"`
+    const col = columnSql(state, w.field)
     if (w.operator === 'exists') {
       return `${col} ${w.value ? 'IS NOT NULL' : 'IS NULL'}`
     }
@@ -163,7 +175,7 @@ function buildWhereSql (state: QueryState): string {
 
 function buildOrderSql (state: QueryState): string {
   if (state.orderBys.length > 0) {
-    const parts = state.orderBys.map(o => `"${o.field}" ${o.direction.toUpperCase()}`)
+    const parts = state.orderBys.map(o => `${columnSql(state, o.field)} ${o.direction.toUpperCase()}`)
     return ` ORDER BY ${parts.join(', ')}`
   }
   if (state.searchQuery !== null) {
