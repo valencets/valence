@@ -38,8 +38,7 @@ function makeRes (): ServerResponse & { body: string } {
   return asRes<{ body: string }>(res)
 }
 
-function setup () {
-  const pool = makeMockPool([{ id: '1', title: 'Hello', _status: 'published' }])
+function setup (pool = makeMockPool([{ id: '1', title: 'Hello', _status: 'published' }])) {
   const collections = createCollectionRegistry()
   collections.register(collection({
     slug: 'posts',
@@ -91,5 +90,41 @@ describe('POST /admin/:slug/:id/edit error page — document status', () => {
     const res = await post(routes, { _csrf: 'not-a-token', title: 'Changed', _status: 'draft' })
 
     expect(res.body).toContain('status-badge status-published')
+  })
+
+  it('keeps the Published badge and the edit when the save itself fails (400)', async () => {
+    const pool = makeMockPool([{ id: '1', title: 'Hello', _status: 'published' }])
+    const routes = setup(pool)
+    const token = await csrfToken(routes)
+    vi.mocked(pool.sql.begin).mockImplementation(() => Promise.reject(new Error('deadlock detected')))
+    const res = await post(routes, { _csrf: token, title: 'Changed' })
+
+    expect(vi.mocked(res.writeHead).mock.calls[0]?.[0]).toBe(400)
+    expect(res.body).toContain('deadlock detected')
+    expect(res.body).toContain('status-badge status-published')
+    expect(res.body).not.toContain('status-badge status-draft')
+    expect(res.body).toContain('/admin/posts/1/unpublish')
+    expect(res.body).toContain('value="Changed"')
+  })
+
+  it('keeps the Published badge when the request body cannot be read', async () => {
+    const routes = setup()
+    const req: MockIncomingMessage = {
+      method: 'POST',
+      url: '/admin/posts/1/edit',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: '' },
+      on: vi.fn((event: string, cb: (data?: Buffer | Error) => void) => {
+        if (event === 'error') cb(new Error('stream error'))
+        return req
+      }),
+      removeAllListeners: vi.fn(() => req)
+    }
+    const res = makeRes()
+    await routes.get('/admin/posts/:id/edit')!.POST!(asReq(req), res, { id: '1' })
+
+    expect(vi.mocked(res.writeHead).mock.calls[0]?.[0]).toBe(400)
+    expect(res.body).toContain('Bad request')
+    expect(res.body).toContain('status-badge status-published')
+    expect(res.body).not.toContain('status-badge status-draft')
   })
 })
