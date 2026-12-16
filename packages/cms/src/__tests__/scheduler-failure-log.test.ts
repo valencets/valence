@@ -46,4 +46,64 @@ describe('startPublishScheduler() failures', () => {
 
     expect(error).not.toHaveBeenCalled()
   })
+
+  // The scheduler retries every tick (60 s by default); a lasting failure
+  // used to print the same line every minute and bury everything else.
+  it('logs a lasting failure once, not on every tick', async () => {
+    vi.useFakeTimers()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const pool = makeMockPool()
+    vi.mocked((pool.sql as MockSql).unsafe).mockImplementation(() => Promise.reject(new Error('relation "posts" does not exist')))
+    const registry = createCollectionRegistry()
+    registry.register(collection({ slug: 'posts', fields: [field.text({ name: 'title' })], versions: { drafts: true } }))
+    const handle = startPublishScheduler(pool, registry, 1000)
+
+    await vi.advanceTimersByTimeAsync(5000)
+    handle.stop()
+
+    expect(error).toHaveBeenCalledTimes(1)
+  })
+
+  it('logs again when the error changes, and after the collection recovered', async () => {
+    vi.useFakeTimers()
+    const errors: string[] = []
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')) })
+    const logs: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')) })
+    const outcomes = ['first', 'first', 'second', 'second', 'ok', 'second']
+    let tick = 0
+    const pool = makeMockPool()
+    vi.mocked((pool.sql as MockSql).unsafe).mockImplementation(() => {
+      const outcome = outcomes[tick++] ?? 'ok'
+      return outcome === 'ok' ? Promise.resolve([]) : Promise.reject(new Error(outcome))
+    })
+    const registry = createCollectionRegistry()
+    registry.register(collection({ slug: 'posts', fields: [field.text({ name: 'title' })], versions: { drafts: true } }))
+    const handle = startPublishScheduler(pool, registry, 1000)
+
+    await vi.advanceTimersByTimeAsync(6000)
+    handle.stop()
+
+    expect(errors).toHaveLength(3)
+    expect(errors[0]).toContain('first')
+    expect(errors[1]).toContain('second')
+    expect(errors[2]).toContain('second')
+    expect(logs.join('\n')).toContain('posts')
+  })
+
+  it('keeps failures of different collections apart', async () => {
+    vi.useFakeTimers()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const pool = makeMockPool()
+    vi.mocked((pool.sql as MockSql).unsafe).mockImplementation(() => Promise.reject(new Error('same error')))
+    const registry = createCollectionRegistry()
+    registry.register(collection({ slug: 'posts', fields: [field.text({ name: 'title' })], versions: { drafts: true } }))
+    registry.register(collection({ slug: 'articles', fields: [field.text({ name: 'title' })], versions: { drafts: true } }))
+    const handle = startPublishScheduler(pool, registry, 1000)
+
+    await vi.advanceTimersByTimeAsync(3000)
+    handle.stop()
+
+    expect(error).toHaveBeenCalledTimes(2)
+  })
 })
