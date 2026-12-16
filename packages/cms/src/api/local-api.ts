@@ -9,6 +9,7 @@ import type { FieldConfig } from '../schema/field-types.js'
 import type { AccessArgs } from '../access/access-types.js'
 import { createQueryBuilder } from '../db/query-builder.js'
 import { CmsErrorCode, StatusCode } from '../schema/types.js'
+import { flattenFields } from '../schema/field-utils.js'
 import { isValidIdentifier } from '../db/sql-sanitize.js'
 import { safeQuery } from '../db/safe-query.js'
 import { runHooks } from '../hooks/hook-runner.js'
@@ -140,7 +141,7 @@ function wrapLocalizedFields (
   fields: readonly FieldConfig[],
   locale: string
 ): DocumentData {
-  const localizedNames = new Set(fields.filter(f => f.localized).map(f => f.name))
+  const localizedNames = new Set(flattenFields(fields).filter(f => f.localized).map(f => f.name))
   const wrapped: Record<string, SqlValue | { readonly [locale: string]: SqlValue }> = {}
   for (const [key, value] of Object.entries(data)) {
     if (localizedNames.has(key) && value !== null && value !== undefined) {
@@ -418,7 +419,7 @@ export function createLocalApi (
 
       data = applyWriteFilter(data, args.collection, 'update')
 
-      const localizedNames = new Set(col.value.fields.filter(f => f.localized).map(f => f.name))
+      const localizedNames = new Set(flattenFields(col.value.fields).filter(f => f.localized).map(f => f.name))
       const mergeLocale = localizedNames.size > 0 ? args.locale : undefined
 
       const fields = col.value.fields

@@ -1,6 +1,7 @@
 import { fromThrowable } from '@valencets/resultkit'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { FieldConfig, SelectFieldConfig, BooleanFieldConfig } from '../schema/field-types.js'
+import { hasLocalizedFields } from '../schema/field-utils.js'
 import { escapeHtml } from './escape.js'
 
 export interface DocumentRow {
@@ -36,7 +37,7 @@ export interface ListViewArgs {
 
 /** The locale the list shows, when the collection is localized and the admin has locales. */
 function activeLocale (args: ListViewArgs): string | null {
-  if (args.localeConfig === undefined || !args.col.fields.some(f => f.localized)) return null
+  if (args.localeConfig === undefined || !hasLocalizedFields(args.col.fields)) return null
   return args.localeConfig.currentLocale
 }
 
@@ -192,8 +193,7 @@ function safeParseJson (str: string): Record<string, string> | null {
 function renderLocaleSelector (args: ListViewArgs): string {
   const config = args.localeConfig
   if (!config) return ''
-  const hasLocalizedFields = args.col.fields.some(f => f.localized)
-  if (!hasLocalizedFields) return ''
+  if (!hasLocalizedFields(args.col.fields)) return ''
 
   const options = config.locales.map(l => {
     const sel = l.code === config.currentLocale ? ' selected' : ''

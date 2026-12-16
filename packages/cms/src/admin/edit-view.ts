@@ -6,7 +6,7 @@ import { renderFieldInput } from './field-renderers.js'
 import type { RelationContext } from './field-renderers.js'
 import { escapeHtml } from './escape.js'
 import { toFormValue } from './form-body.js'
-import { flattenFields } from '../schema/field-utils.js'
+import { flattenFields, hasLocalizedFields } from '../schema/field-utils.js'
 
 // JSONB columns (array, blocks, multiselect, group, json) come back as arrays and objects.
 type DocValue = string | number | boolean | Date | null | undefined | readonly unknown[] | { readonly [key: string]: unknown }
@@ -114,13 +114,12 @@ function resolveFieldValue (raw: string | number | boolean | Date | null | undef
 
 /** Renders the inner HTML of the form-fields container for a given set of form values.
  * Used both for initial page render and for the htmx partial re-render endpoint. */
-export function renderFormFieldsFragment (col: CollectionConfig, formData: Record<string, string> | null, relationContext?: RelationContext, localeConfig?: EditViewLocaleConfig): string {
+export function renderFormFieldsFragment (col: CollectionConfig, formData: Record<string, string> | null, relationContext?: RelationContext): string {
   const hasConditions = col.fields.some(f => f.condition !== undefined)
   return col.fields.filter(f =>
     formData === null || f.condition === undefined || f.condition(formData)
   ).map(f => {
-    const raw = formData ? formData[f.name] : undefined
-    const value = resolveFieldValue(raw, f.localized, localeConfig)
+    const value = formData?.[f.name] ?? ''
     const inputHtml = renderFieldInput(f, value, relationContext, undefined, formData ?? undefined)
     return hasConditions ? `<div class="condition-trigger">${inputHtml}</div>` : inputHtml
   }).join('\n')
@@ -181,18 +180,16 @@ function renderTitleInput (f: FieldConfig, value: string): string {
 function renderGhostLayout (
   fields: GhostLayoutFields,
   formData: Record<string, string> | null,
-  relationContext: RelationContext | undefined,
-  localeConfig: EditViewLocaleConfig | undefined
+  relationContext: RelationContext | undefined
 ): string {
-  const titleValue = formData && fields.titleField ? resolveFieldValue(formData[fields.titleField.name], fields.titleField.localized, localeConfig) : ''
+  const titleValue = formData && fields.titleField ? (formData[fields.titleField.name] ?? '') : ''
   const titleHtml = fields.titleField ? renderTitleInput(fields.titleField, titleValue) : ''
 
-  const richtextValue = formData ? resolveFieldValue(formData[fields.richtextField.name], fields.richtextField.localized, localeConfig) : ''
+  const richtextValue = formData?.[fields.richtextField.name] ?? ''
   const richtextHtml = renderFieldInput(fields.richtextField, richtextValue, relationContext, undefined, formData ?? undefined)
 
   const sidebarHtml = fields.sidebarFields.map(f => {
-    const raw = formData ? formData[f.name] : undefined
-    const value = resolveFieldValue(raw, f.localized, localeConfig)
+    const value = formData?.[f.name] ?? ''
     return renderFieldInput(f, value, relationContext, undefined, formData ?? undefined)
   }).join('\n')
 
@@ -221,7 +218,7 @@ interface LocaleParts {
 }
 
 function buildLocaleParts (col: CollectionConfig, doc: DocRow | null, localeConfig: EditViewLocaleConfig | undefined): LocaleParts {
-  if (localeConfig === undefined || !col.fields.some(f => f.localized)) return { localeTabs: '', localeQuery: '' }
+  if (localeConfig === undefined || !hasLocalizedFields(col.fields)) return { localeTabs: '', localeQuery: '' }
   return {
     localeTabs: renderLocaleTabs(col, doc, localeConfig),
     localeQuery: `?locale=${escapeHtml(encodeURIComponent(localeConfig.currentLocale))}`
@@ -236,15 +233,17 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
   const { localeTabs, localeQuery } = buildLocaleParts(col, doc, localeConfig)
   const action = isNew ? `/admin/${slug}/new${localeQuery}` : `/admin/${slug}/${id}/edit${localeQuery}`
   // Layout fields (row, tabs, collapsible) have no column; their children do.
+  // A localized value is resolved to the locale on screen here, once, so the children of a
+  // layout get it too: the layout renderers read their children straight from formData.
   const formData: Record<string, string> | null = doc
-    ? Object.fromEntries(flattenFields(col.fields).map(f => [f.name, toFormValue(doc[f.name])]))
+    ? Object.fromEntries(flattenFields(col.fields).map(f => [f.name, resolveFieldValue(toFormValue(doc[f.name]), f.localized, localeConfig)]))
     : null
 
   const ghostLayout = detectGhostLayout(col)
   const fieldContainer = ghostLayout
-    ? renderGhostLayout(ghostLayout, formData, relationContext, localeConfig)
+    ? renderGhostLayout(ghostLayout, formData, relationContext)
     : (() => {
-        const fieldInputs = renderFormFieldsFragment(col, formData, relationContext, localeConfig)
+        const fieldInputs = renderFormFieldsFragment(col, formData, relationContext)
         return hasConditionalFields
           ? `<div class="form-fields">\n    ${fieldInputs}\n    </div>`
           : fieldInputs

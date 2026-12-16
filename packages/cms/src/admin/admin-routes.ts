@@ -20,6 +20,7 @@ import type { LocalizationConfig } from '../config/cms-config.js'
 import type { RelationContext } from './field-renderers.js'
 import { createLocalApi } from '../api/local-api.js'
 import { createGlobalRegistry } from '../schema/registry.js'
+import { hasLocalizedFields } from '../schema/field-utils.js'
 import { createSession, validateSession, destroySession, buildSessionCookie, buildExpiredSessionCookie, DEFAULT_SESSION_MAX_AGE } from '../auth/session.js'
 import { verifyPassword } from '../auth/password.js'
 import { parseCookie } from '../auth/cookie.js'
@@ -184,7 +185,7 @@ export function createAdminRoutes (
    * those collections read and write exactly as before.
    */
   function requestLocale (req: IncomingMessage, col: CollectionConfig): string | undefined {
-    if (localization === undefined || !col.fields.some(f => f.localized)) return undefined
+    if (localization === undefined || !hasLocalizedFields(col.fields)) return undefined
     const rawUrl = req.url ?? ''
     const qIndex = rawUrl.indexOf('?')
     const requested = new URLSearchParams(qIndex >= 0 ? rawUrl.slice(qIndex + 1) : '').get('locale') ?? ''
