@@ -144,7 +144,11 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   the database matches.
   A localized `select` gets an option check on its JSONB value (each locale's value one of the
   options or null); before, its text check made the generated SQL fail on CREATE and on the
-  JSONB conversion. A rename is not detected: it adds an empty column and keeps the old one.
+  JSONB conversion. Converting an existing select drops every check on that column alone (a
+  hand-added one too; `migrate:generate` prints a note, since `valence migrate` shows no NOTICEs)
+  and adds back only the option check. If the options changed since the column was created, a
+  row holding a dropped option makes that migration fail on a check violation and roll back;
+  fix those rows first. A rename is not detected: it adds an empty column and keeps the old one.
   Apply generated files once, with `valence migrate`; rerunning one by hand is not safe.
 - valence: `valence init`'s `001-init.sql` creates the `search_vector` column, index and trigger
   for `posts` and `users`, so `?search=` works on a new project. Existing projects: run

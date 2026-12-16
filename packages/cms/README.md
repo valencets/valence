@@ -297,7 +297,9 @@ uses: given the columns already in the database (table to column to `data_type`)
 SQL that creates missing tables, adds missing columns, and turns localized text columns into
 JSONB, keeping each value under the default locale. It never drops or retypes anything else;
 such differences come back in `notes`. A localized `select` keeps its options as a check on the
-JSONB value: each locale's value must be one of them or null.
+JSONB value: each locale's value must be one of them or null. Converting an existing select column
+drops every check on that column alone (with a note in `notes`), and fails and rolls back if a row
+holds a value that is no longer an option.
 
 ### Auth Protection
 
