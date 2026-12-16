@@ -102,10 +102,10 @@ beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "notes"')
 })
 
-async function seed (title: Record<string, string>, slug: string): Promise<string> {
+async function seed (title: Record<string, string>, slug: string, status: 'draft' | 'published' = 'published'): Promise<string> {
   const rows = await pool.sql.unsafe(
-    'INSERT INTO "pages" ("title", "slug", "_status") VALUES ($1::text::jsonb, $2, \'published\') RETURNING "id"',
-    [JSON.stringify(title), slug]
+    'INSERT INTO "pages" ("title", "slug", "_status") VALUES ($1::text::jsonb, $2, $3) RETURNING "id"',
+    [JSON.stringify(title), slug, status]
   )
   return String((rows[0] as { id: string }).id)
 }
@@ -209,8 +209,9 @@ describe('admin localization', () => {
     expect(await titleOf(id)).toEqual({ en: 'Hello', es: 'Hola' })
   })
 
+  // A draft: a published document shows no autosave and refuses one with 409.
   it('autosave from the Spanish form writes the Spanish title only', async () => {
-    const id = await seed({ en: 'Hello', es: 'Hola' }, 'hello')
+    const id = await seed({ en: 'Hello', es: 'Hola' }, 'hello', 'draft')
     const form = renderedForm((await request.get(`/admin/pages/${id}/edit?locale=es`)).text)
     expect(form.autosave).not.toBeNull()
 
