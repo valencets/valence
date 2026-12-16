@@ -1124,7 +1124,7 @@ export interface SlugFieldConfig extends FieldBaseConfig {
 // @public (undocumented)
 export type SqlValue = string | number | boolean | null | readonly string[] | readonly number[];
 
-// @public (undocumented)
+// @public
 export function startPublishScheduler(pool: DbPool, collections: CollectionRegistry, intervalMs?: number): SchedulerHandle;
 
 // @public (undocumented)
