@@ -85,7 +85,11 @@ function renderSelect (f: FieldConfig, value: string): string {
   // Without an empty choice the browser picks the first option, so saving the form
   // would quietly store it in an optional select that had no value.
   const emptyOpt = f.required ? '' : `<option value=""${value === '' ? ' selected' : ''}>\u2014 None \u2014</option>`
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}">${emptyOpt}${options}</select></label>`
+  // A stored value that is no longer an option stays selected, so a save is refused with the
+  // field's name rather than quietly storing None or the first option
+  const known = 'options' in f && f.options.some(o => o.value === value)
+  const staleOpt = value === '' || known ? '' : `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)} (not an option)</option>`
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}">${emptyOpt}${staleOpt}${options}</select></label>`
 }
 
 function renderDateInput (f: FieldConfig, value: string): string {
