@@ -296,7 +296,8 @@ In a valence app, put the same `localization` block in `valence.config.ts`; `val
 uses: given the columns already in the database (table to column to `data_type`), it returns the
 SQL that creates missing tables, adds missing columns, and turns localized text columns into
 JSONB, keeping each value under the default locale. It never drops or retypes anything else;
-such differences come back in `notes`.
+such differences come back in `notes`. A localized `select` keeps its options as a check on the
+JSONB value: each locale's value must be one of them or null.
 
 ### Auth Protection
 

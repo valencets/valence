@@ -142,6 +142,10 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   migration after `001-init.sql` had to be written by hand, so a new collection had no table.
   It never drops a column, refuses while a migration file is unapplied, and writes nothing when
   the database matches.
+  A localized `select` gets an option check on its JSONB value (each locale's value one of the
+  options or null); before, its text check made the generated SQL fail on CREATE and on the
+  JSONB conversion. A rename is not detected: it adds an empty column and keeps the old one.
+  Apply generated files once, with `valence migrate`; rerunning one by hand is not safe.
 - valence: `valence init`'s `001-init.sql` creates the `search_vector` column, index and trigger
   for `posts` and `users`, so `?search=` works on a new project. Existing projects: run
   `valence migrate:generate add-search` and `valence migrate` to add them.

@@ -66,7 +66,7 @@ npm run build      # type-check the project with tsc
 npx valence migrate:generate add-tags   # write the migration for config changes
 ```
 
-- **Schema changes**: after adding a collection or a field to `valence.config.ts`, run `npx valence migrate:generate <name>`. It compares the config with the dev database and writes `migrations/NNN-<name>.sql`: new tables, new columns with their indexes and foreign keys, and (with localization) localized columns turned into JSONB. Review the file, then `npm run migrate`. It never drops or retypes a column on its own; it prints a note instead. It refuses to run while a file in `migrations/` is not applied yet, and writes nothing when the database already matches.
+- **Schema changes**: after adding a collection or a field to `valence.config.ts`, run `npx valence migrate:generate <name>`. It compares the config with the dev database and writes `migrations/NNN-<name>.sql`: new tables, new columns with their indexes and foreign keys, and (with localization) localized columns turned into JSONB. Review the file, then `npm run migrate`. It never drops or retypes a column on its own; it prints a note instead. It refuses to run while a file in `migrations/` is not applied yet, and writes nothing when the database already matches. Two things it does not do: it cannot tell a renamed field from a new one, so a rename adds an empty column under the new name and keeps the old column and its data with a note (copy the values across in the file, `UPDATE "posts" SET "new" = "old";`, before you apply it; a renamed `required` field fails on a table with rows); and its files are made to be applied once, by `npm run migrate`, which records each file and runs it in a transaction. Running a file again by hand is not safe: a localize step run twice wraps each value again (`{ "en": { "en": "Hello" } }`).
 
 - **Content**: `/admin`. Collections come from `valence.config.ts`; each one gets admin pages, `/api/<slug>` REST routes, and generated types in `src/`.
 - **Pages**: `src/pages/<name>/ui/index.html` is served at `/<name>`, `src/pages/home/ui/index.html` at `/`, and `detail.html` at `/<name>/<id>`. Files in `public/` are served as they are.
@@ -85,7 +85,7 @@ localization: {
 },
 ```
 
-Then run `npx valence migrate:generate localize` and `npm run migrate`. Each localized field becomes a JSONB column holding one value per locale (`{ "en": "Hello", "es": "Hola" }`); an existing text value is kept as the default locale's. The admin gets a locale selector and per-locale edit tabs, and the REST API reads and writes one locale with `?locale=es` on lists, single documents, `POST` and `PATCH`. Reads fall back to the default locale where a translation is missing. Locale codes are language tags such as `en` or `pt-BR`.
+Then run `npx valence migrate:generate localize` and `npm run migrate`. Each localized field becomes a JSONB column holding one value per locale (`{ "en": "Hello", "es": "Hola" }`); an existing text value is kept as the default locale's. The admin gets a locale selector and per-locale edit tabs, and the REST API reads and writes one locale with `?locale=es` on lists, single documents, `POST` and `PATCH`. Reads fall back to the default locale where a translation is missing. Locale codes are language tags such as `en` or `pt-BR`. A localized `select` keeps its option check: every locale's value must be one of the options or empty; converting an existing select column replaces the column's own checks with that one.
 
 ## Production
 
