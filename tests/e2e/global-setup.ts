@@ -104,7 +104,8 @@ const TASK_SEEDS: ReadonlyArray<readonly [string, string, string, string]> = [
   ['Draft low', 'low', 'draft', '[]'],
   ['Draft high', 'high', 'draft', '[]'],
   ['Published high', 'high', 'published', '[]'],
-  ['Array task', 'medium', 'published', JSON.stringify([{ label: 'Plan', done: true }, { label: 'Build', done: false }])]
+  // A draft: the array test waits for autosave, which a published document no longer gets.
+  ['Array task', 'medium', 'draft', JSON.stringify([{ label: 'Plan', done: true }, { label: 'Build', done: false }])]
 ]
 
 // An upload collection for the list's grid view (#388). Rows are seeded without files: the
