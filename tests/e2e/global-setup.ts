@@ -166,6 +166,19 @@ const eventsCollection = collection({
   ]
 })
 
+// Fields with defaults for field-defaults.spec.ts. Hidden, and only that spec touches it.
+const ticketsCollection = collection({
+  slug: 'tickets',
+  timestamps: true,
+  admin: { hidden: true },
+  fields: [
+    field.text({ name: 'title', required: true }),
+    field.select({ name: 'priority', required: true, defaultValue: 'normal', options: [{ label: 'Low', value: 'low' }, { label: 'Normal', value: 'normal' }, { label: 'High', value: 'high' }] }),
+    field.number({ name: 'seats', defaultValue: 2 }),
+    field.boolean({ name: 'open', defaultValue: true })
+  ]
+})
+
 const localization = {
   defaultLocale: 'en',
   locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
@@ -246,10 +259,12 @@ async function globalSetup (): Promise<() => Promise<void>> {
     ['Harbour Talk', 40, '2026-12-01', 'talk']
   )
 
+  await pool.sql.unsafe(generateCreateTableSql(ticketsCollection))
+
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection, eventsCollection],
+    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection, eventsCollection, ticketsCollection],
     secret: 'e2e-test-secret',
     localization
   })
