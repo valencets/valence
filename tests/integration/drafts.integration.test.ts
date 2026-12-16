@@ -134,11 +134,16 @@ describe('draft documents (#376)', () => {
     const id = await createDraft('Live title')
     const published = await app.cms.api.update({ collection: 'posts', id, data: {}, publish: true })
     expect(published.isOk()).toBe(true)
+    // A published page shows no <val-autosave>, so take the form's own token: an
+    // empty one would stop at the CSRF check (403) and never reach the status guard.
     const edit = await request.get(`/admin/posts/${id}/edit`)
-    const token = /<val-autosave[^>]*csrf-token="([^"]+)"/.exec(edit.text)?.[1] ?? ''
+    const token = /name="_csrf" value="([^"]+)"/.exec(edit.text)?.[1] ?? ''
+    expect(token).not.toBe('')
 
-    await request.post(`/admin/posts/${id}/autosave`).type('form').send({ _csrf: token, title: 'Half-typed tit' })
+    const res = await request.post(`/admin/posts/${id}/autosave`).type('form').send({ _csrf: token, title: 'Half-typed tit' })
 
+    expect(res.status).toBe(409)
+    expect(res.body.error).toContain('published')
     const pub = await request.get(`/api/posts/${id}`)
     expect(pub.status).toBe(200)
     expect(pub.body.title ?? pub.body.data?.title).toBe('Live title')
