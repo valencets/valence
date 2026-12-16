@@ -93,7 +93,9 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   the interval (one second to one day). The scheduler publishes with one `UPDATE` per collection:
   it does not run the `beforePublish`/`afterPublish` hooks and writes no revision. On upgrade,
   drafts whose `publish_at` already passed while nothing ran go live within the first interval
-  after the server starts; clear their `publish_at` first if they should stay drafts.
+  after the server starts; clear their `publish_at` first if they should stay drafts. A run that
+  fails is logged once, with the database error, and again when publishing works; shutdown waits
+  at most 2 s for the database pool, so it no longer hangs during an outage.
 - cms: the admin list and array controls work under the admin CSP (#388): the status filter
   queries `_status` and stays marked, filters on names that are not columns are ignored instead
   of emptying the list, `?view=grid` shows the grid on upload collections, select filters and the
