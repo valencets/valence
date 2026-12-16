@@ -24,6 +24,18 @@ const pages = collection({
   ]
 })
 
+// Every localized field sits inside a layout (row, tabs): the layout has no column, its
+// children do, and they must be treated exactly like top-level localized fields.
+const notes = collection({
+  slug: 'notes',
+  access: { read: () => true, create: () => true, update: () => true, delete: () => true },
+  timestamps: true,
+  fields: [
+    field.row({ name: 'meta', fields: [field.text({ name: 'heading', required: true, localized: true }), field.text({ name: 'code', required: true })] }),
+    field.tabs({ name: 'sections', tabs: [{ label: 'Body', fields: [field.textarea({ name: 'summary', localized: true })] }] })
+  ]
+})
+
 const localization = {
   defaultLocale: 'en',
   locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
@@ -50,8 +62,9 @@ beforeAll(async () => {
   pool = createPool(getTestDbConfig(TEST_DB))
   await pool.sql.unsafe('CREATE EXTENSION IF NOT EXISTS "pgcrypto";')
   await pool.sql.unsafe(generateCreateTableSql(pages, true))
+  await pool.sql.unsafe(generateCreateTableSql(notes, true))
 
-  app = await startTestApp({ pool, collections: [pages], requireAuth: false, localization })
+  app = await startTestApp({ pool, collections: [pages, notes], requireAuth: false, localization })
   request = supertest.agent(app.server)
 }, 30_000)
 
@@ -69,6 +82,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "pages"')
+  await pool.sql.unsafe('DELETE FROM "notes"')
 })
 
 async function seed (title: Record<string, string>, slug: string): Promise<string> {
@@ -261,5 +275,66 @@ describe('admin localization', () => {
     const cells = textOf(res.text, 'td').join('|')
     expect(cells).toContain('Hello')
     expect(cells).not.toContain('[object Object]')
+  })
+})
+
+describe('localized fields inside row and tab layouts', () => {
+  async function seedNote (): Promise<string> {
+    const rows = await pool.sql.unsafe(
+      'INSERT INTO "notes" ("heading", "code", "summary") VALUES ($1::text::jsonb, $2, $3::text::jsonb) RETURNING "id"',
+      [JSON.stringify({ en: 'Hello', es: 'Hola' }), 'n1', JSON.stringify({ en: 'Summary', es: 'Resumen' })]
+    )
+    return String((rows[0] as { id: string }).id)
+  }
+
+  async function noteRow (id: string): Promise<{ heading: unknown, summary: unknown }> {
+    const rows = await pool.sql`SELECT "heading", "summary" FROM "notes" WHERE "id" = ${id}`
+    return rows[0] as { heading: unknown, summary: unknown }
+  }
+
+  it('REST create with ?locale stores each nested localized field under that locale', async () => {
+    const res = await request.post('/api/notes?locale=es').send({ heading: 'Hola', code: 'n2', summary: 'Resumen' })
+
+    expect(res.status).toBe(201)
+    expect(await noteRow(String(res.body.id))).toEqual({ heading: { es: 'Hola' }, summary: { es: 'Resumen' } })
+  })
+
+  it('REST update with ?locale changes that locale and keeps the others', async () => {
+    const id = await seedNote()
+
+    const res = await request.patch(`/api/notes/${id}?locale=es`).send({ heading: 'Hola otra vez' })
+
+    expect(res.status).toBe(200)
+    expect(await noteRow(id)).toEqual({ heading: { en: 'Hello', es: 'Hola otra vez' }, summary: { en: 'Summary', es: 'Resumen' } })
+  })
+
+  it('the admin edit form has locale tabs and shows the nested values in the chosen locale', async () => {
+    const id = await seedNote()
+
+    const es = await request.get(`/admin/notes/${id}/edit?locale=es`)
+
+    expect(es.status).toBe(200)
+    expect(textOf(es.text, '.locale-tab-active')).toEqual(['Español'])
+    expect(inputValue(es.text, 'heading')).toBe('Hola')
+    expect(inputValue(es.text, 'summary')).toBe('Resumen')
+  })
+
+  it('saving the Spanish admin form keeps the English values', async () => {
+    const id = await seedNote()
+    const form = renderedForm((await request.get(`/admin/notes/${id}/edit?locale=es`)).text)
+
+    const res = await request.post(form.action).type('form').send(withValues(form.fields, [['heading', 'Hola de nuevo']]))
+
+    expect(res.status).toBe(302)
+    expect(await noteRow(id)).toEqual({ heading: { en: 'Hello', es: 'Hola de nuevo' }, summary: { en: 'Summary', es: 'Resumen' } })
+  })
+
+  it('the admin list has a locale selector for a collection localized only inside layouts', async () => {
+    await seedNote()
+
+    const es = await request.get('/admin/notes?locale=es')
+
+    expect(es.status).toBe(200)
+    expect(textOf(es.text, '.locale-selector option[selected]')).toEqual(['Español'])
   })
 })
