@@ -1,10 +1,9 @@
 import { ResultAsync } from '@valencets/resultkit'
+import { ADMIN_LOAD_ERROR_MESSAGE } from './load-error-message.js'
 
 interface UiModule {
   readonly registerAll: () => void
 }
-
-const MESSAGE = 'The admin interface could not load. Please reload the page; if this keeps happening, check the browser console.'
 
 // The admin hides its val-* elements until they are registered (FOUC CSS), so
 // a failed load would otherwise leave blank forms and no hint of what broke.
@@ -13,7 +12,7 @@ function showLoadError (doc: Document): void {
   const alert = doc.createElement('div')
   alert.setAttribute('role', 'alert')
   alert.setAttribute('data-admin-load-error', '')
-  alert.textContent = MESSAGE
+  alert.textContent = ADMIN_LOAD_ERROR_MESSAGE
   // Styled here rather than by class: the deferred stylesheet that holds the
   // toast styles may be part of what failed to load.
   Object.assign(alert.style, {

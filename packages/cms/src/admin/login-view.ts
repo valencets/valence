@@ -1,5 +1,6 @@
 import { escapeHtml } from './escape.js'
 import { getAdminStyles } from './admin-styles.js'
+import { renderAdminClientScripts } from './admin-client-script.js'
 import { CSP_NONCE_PLACEHOLDER } from '@valencets/core/server'
 
 interface LoginPageArgs {
@@ -163,7 +164,7 @@ export function renderLoginPage (args: LoginPageArgs): string {
     </div>
   </div>
 
-  <script type="module" src="/admin/_assets/admin-client.js" nonce="${CSP_NONCE_PLACEHOLDER}"></script>
+  ${renderAdminClientScripts(CSP_NONCE_PLACEHOLDER)}
 </body>
 </html>`
 }
