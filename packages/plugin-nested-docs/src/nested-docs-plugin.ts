@@ -79,25 +79,40 @@ async function ancestorsOf (db: HookDb, slug: string, row: Row, selfId: string, 
   return { ok: true, crumbs: chain }
 }
 
-/** Rewrites the trail of every page below `parentId`, depth first. */
-async function rewriteDescendants (
-  db: HookDb,
-  slug: string,
-  parentId: string,
-  parentTrail: readonly BreadcrumbEntry[],
-  names: FieldNames,
-  seen: Set<string>
-): Promise<Step> {
+function tooDeepBelowError (slug: string, id: string, deepId: string): { readonly ok: false, readonly message: string } {
+  return { ok: false, message: `${slug} ${id}: moving it would put ${deepId} deeper than ${MAX_DEPTH} levels` }
+}
+
+/** What one rewrite carries down the tree: the page whose save started it, and every page seen. */
+interface Rewrite {
+  readonly db: HookDb
+  readonly slug: string
+  readonly names: FieldNames
+  readonly rootId: string
+  readonly seen: Set<string>
+  /** Only a save that lengthens the page's own trail can push a page below it past the limit. */
+  readonly checkDepth: boolean
+}
+
+/**
+ * Rewrites the trail of every page below `parentId`, depth first. The walk already reads every
+ * page below, so the depth check costs no query: a page that would get more ancestors than a save
+ * accepts fails the move now, rolled back, instead of failing that page's next save.
+ */
+async function rewriteDescendants (run: Rewrite, parentId: string, parentTrail: readonly BreadcrumbEntry[]): Promise<Step> {
+  const { db, slug, names, seen } = run
   const children = await db.find(slug, { [names.parent]: parentId })
   if (children.isErr()) return { ok: false, message: children.error.message }
   for (const child of children.value) {
     if (seen.has(child.id)) return loopError(slug, child.id)
-    if (seen.size > MAX_DESCENDANTS) return tooManyError(slug, [...seen][0] ?? child.id)
+    if (seen.size > MAX_DESCENDANTS) return tooManyError(slug, run.rootId)
+    // parentTrail ends with the parent, so its length is the child's number of ancestors
+    if (run.checkDepth && parentTrail.length > MAX_DEPTH) return tooDeepBelowError(slug, run.rootId, child.id)
     seen.add(child.id)
     const trail = [...parentTrail, { id: child.id, label: labelOf(child, names) }]
     const written = await db.update(slug, child.id, { [names.breadcrumbs]: trail })
     if (written.isErr()) return { ok: false, message: written.error.message }
-    const deeper = await rewriteDescendants(db, slug, child.id, trail, names, seen)
+    const deeper = await rewriteDescendants(run, child.id, trail)
     if (!deeper.ok) return deeper
   }
   return { ok: true }
@@ -132,11 +147,15 @@ function makeBreadcrumbHook (slug: string, names: FieldNames) {
     const above = await ancestorsOf(db, slug, args.data, id, names)
     if (!above.ok) return Promise.reject(new Error(above.message))
     const trail = [...above.crumbs, { id, label: labelOf(args.data, names) }]
-    if (JSON.stringify(args.data[names.breadcrumbs]) === JSON.stringify(trail)) return undefined
+    const stored = args.data[names.breadcrumbs]
+    if (JSON.stringify(stored) === JSON.stringify(trail)) return undefined
+    // A rename keeps the trail's length: it deepens nothing, so a tree already past the limit
+    // below it (from before this check) still takes the rename. A first save or a move down is checked.
+    const checkDepth = !Array.isArray(stored) || trail.length > stored.length
 
     const written = await db.update(slug, id, { [names.breadcrumbs]: trail })
     if (written.isErr()) return Promise.reject(new Error(written.error.message))
-    const below = await rewriteDescendants(db, slug, id, trail, names, new Set([id]))
+    const below = await rewriteDescendants({ db, slug, names, rootId: id, seen: new Set([id]), checkDepth }, id, trail)
     if (!below.ok) return Promise.reject(new Error(below.message))
     return { ...args.data, [names.breadcrumbs]: trail }
   }
