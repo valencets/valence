@@ -578,6 +578,17 @@ CREATE TABLE IF NOT EXISTS "store_states" (
 
 // -- dev --
 
+// During a database outage the publish scheduler's last query waits out the connect timeout,
+// and ending the pool waits for it. Shutdown exits after this long either way.
+const POOL_CLOSE_WAIT_MS = 2_000
+
+async function closePoolOnShutdown (pool: DbPool): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<void>((resolve) => { timer = setTimeout(resolve, POOL_CLOSE_WAIT_MS) })
+  await Promise.race([closePool(pool), waited])
+  clearTimeout(timer)
+}
+
 async function runDev (): Promise<void> {
   await registerTsxLoader()
   const config = loadEnvConfig()
@@ -910,7 +921,7 @@ async function runDev (): Promise<void> {
     // Before the pool closes: a tick on a closed pool logs a failed publish.
     publishScheduler?.stop()
     server.close()
-    await closePool(pool)
+    await closePoolOnShutdown(pool)
     process.exit(0)
   })
 }
@@ -1166,7 +1177,7 @@ export async function runStart (): Promise<void> {
     // seconds, and no new publish should start once shutdown has begun.
     publishScheduler?.stop()
     server.close(async () => {
-      await closePool(pool)
+      await closePoolOnShutdown(pool)
       process.exit(0)
     })
   }
