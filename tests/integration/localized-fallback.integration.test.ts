@@ -155,6 +155,12 @@ describe('localization.fallback: false', () => {
     expect(await localList(noFallback, 'es', { title: 'Hello' })).toEqual([])
   })
 
+  it('leaves the admin list falling back, so an editor can find the untranslated row', async () => {
+    const res = await supertest(noFallback.server).get('/admin/articles?locale=es')
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('Hello')
+  })
+
   it('still reads the default locale itself', async () => {
     expect(await localById(noFallback, 'en')).toEqual(english)
     expect(await restById(noFallback, 'en')).toEqual(english)
