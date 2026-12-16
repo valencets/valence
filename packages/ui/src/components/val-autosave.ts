@@ -36,6 +36,14 @@ interface AutosaveReply {
   readonly success: boolean
   readonly savedAt?: string | undefined
   readonly error?: string | undefined
+  // Fields the server left as stored because they do not validate yet, as "field: reason"
+  readonly unsaved?: readonly string[] | undefined
+}
+
+function savedText (json: AutosaveReply): string {
+  const time = formatTime(json.savedAt ?? new Date().toISOString())
+  const unsaved = Array.isArray(json.unsaved) ? json.unsaved.filter((s) => typeof s === 'string') : []
+  return unsaved.length > 0 ? `${time}; not saved: ${unsaved.join('; ')}` : time
 }
 
 // A refused save keeps the server's reason (409: autosave is off for published
@@ -141,8 +149,7 @@ export class ValAutosave extends ValElement {
         this.setState('error', typeof json.error === 'string' && json.error !== '' ? json.error : undefined)
         return
       }
-      const savedAt = json.savedAt ?? new Date().toISOString()
-      this.setState('saved', formatTime(savedAt))
+      this.setState('saved', savedText(json))
     }, () => {
       this.setState('error')
     })
