@@ -109,7 +109,16 @@ const FIELD_TYPE_MAP: Record<string, JsonSchemaProperty> = {
   group: { type: 'object' }
 }
 
+// Optional fields whose REST value may be null: '', spaces and null are read as "no value"
+// and stored and returned as null (validation/zod-generator.ts, CLEARS_TO_NULL and number)
+const NULLABLE_WHEN_OPTIONAL: ReadonlySet<string> = new Set(['number', 'date', 'select', 'relation', 'media', 'email', 'url', 'color', 'json'])
+
 function fieldToJsonSchema (f: FieldConfig): JsonSchemaProperty {
+  const prop = fieldTypeSchema(f)
+  return f.required !== true && NULLABLE_WHEN_OPTIONAL.has(f.type) ? { ...prop, nullable: true } : prop
+}
+
+function fieldTypeSchema (f: FieldConfig): JsonSchemaProperty {
   const base = FIELD_TYPE_MAP[f.type]
   if (base !== undefined) {
     const prop = { ...base }
