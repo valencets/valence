@@ -226,6 +226,23 @@ describe('nestedDocsPlugin', () => {
       expect(db.locks).toEqual(['pages', 'pages'])
     })
 
+    it('takes the lock before the user\'s beforeChange hooks, so a hook that writes cannot deadlock a tree write', async () => {
+      const order: string[] = []
+      const userHook = async (args: HookArgs): Promise<HookData | undefined> => {
+        order.push('user hook')
+        await args.db?.update('pages', 'a', { title: 'touched' })
+        return undefined
+      }
+      const config = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }], hooks: { beforeChange: [userHook] } }])
+      const pages = nestedDocsPlugin({ collections: ['pages'] })(config).collections[0]
+      const db = fakeDb([{ id: 'a', title: 'A', parent: null }])
+      const tracked: HookDb = { ...db, lock: (collection) => { order.push('lock'); return db.lock(collection) } }
+      const hooks = pages?.hooks?.beforeChange ?? []
+      expect(hooks).toHaveLength(2)
+      for (const hook of hooks) await hook({ data: { title: 'A' }, collection: 'pages', db: tracked })
+      expect(order).toEqual(['lock', 'user hook'])
+    })
+
     it('labels a localized title in the default locale when it has one', async () => {
       const db = fakeDb([
         { id: 'a', title: { en: 'Home', es: 'Inicio' }, parent: null },
