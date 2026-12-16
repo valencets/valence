@@ -36,6 +36,22 @@ const notes = collection({
   ]
 })
 
+// What the create and update hooks saw for the localized title, in call order
+const seenTitles: unknown[] = []
+const recordTitle = ({ data }: { data: { readonly [key: string]: unknown } }): undefined => {
+  if ('title' in data) seenTitles.push(data.title)
+  return undefined
+}
+
+const hooked = collection({
+  slug: 'hooked',
+  access: { read: () => true, create: () => true, update: () => true, delete: () => true },
+  hooks: { beforeValidate: [recordTitle] },
+  fields: [
+    field.text({ name: 'title', required: true, localized: true, hooks: { beforeChange: [recordTitle] } })
+  ]
+})
+
 const localization = {
   defaultLocale: 'en',
   locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
@@ -63,8 +79,9 @@ beforeAll(async () => {
   await pool.sql.unsafe('CREATE EXTENSION IF NOT EXISTS "pgcrypto";')
   await pool.sql.unsafe(generateCreateTableSql(pages, true))
   await pool.sql.unsafe(generateCreateTableSql(notes, true))
+  await pool.sql.unsafe(generateCreateTableSql(hooked, true))
 
-  app = await startTestApp({ pool, collections: [pages, notes], requireAuth: false, localization })
+  app = await startTestApp({ pool, collections: [pages, notes, hooked], requireAuth: false, localization })
   request = supertest.agent(app.server)
 }, 30_000)
 
@@ -336,5 +353,26 @@ describe('localized fields inside row and tab layouts', () => {
 
     expect(es.status).toBe(200)
     expect(textOf(es.text, '.locale-selector option[selected]')).toEqual(['Español'])
+  })
+})
+
+describe('hooks on a localized write', () => {
+  it('create and update hooks both see the value written, not a locale map', async () => {
+    seenTitles.length = 0
+
+    const created = await request.post('/api/hooked?locale=es').send({ title: 'Hola' })
+    expect(created.status).toBe(201)
+    const id = String(created.body.id)
+    const afterCreate = [...seenTitles]
+
+    seenTitles.length = 0
+    const updated = await request.patch(`/api/hooked/${id}?locale=es`).send({ title: 'Hola otra vez' })
+    expect(updated.status).toBe(200)
+
+    // beforeValidate, then the field's beforeChange
+    expect(afterCreate).toEqual(['Hola', 'Hola'])
+    expect(seenTitles).toEqual(['Hola otra vez', 'Hola otra vez'])
+    const rows = await pool.sql`SELECT "title" FROM "hooked" WHERE "id" = ${id}`
+    expect((rows[0] as { title: unknown }).title).toEqual({ es: 'Hola otra vez' })
   })
 })
