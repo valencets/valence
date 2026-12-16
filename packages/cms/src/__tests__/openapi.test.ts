@@ -182,7 +182,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.count).toEqual({ type: 'number' })
+      expect(props.count).toEqual({ type: 'number', nullable: true })
     })
 
     it('maps decimal number fields to number with double format', () => {
@@ -192,7 +192,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.price).toEqual({ type: 'number', format: 'double' })
+      expect(props.price).toEqual({ type: 'number', format: 'double', nullable: true })
     })
 
     it('maps boolean fields to boolean', () => {
@@ -212,7 +212,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.publishedAt).toEqual({ type: 'string', format: 'date-time' })
+      expect(props.publishedAt).toEqual({ type: 'string', format: 'date-time', nullable: true })
     })
 
     it('maps email fields to string with email format', () => {
@@ -222,7 +222,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.email).toEqual({ type: 'string', format: 'email' })
+      expect(props.email).toEqual({ type: 'string', format: 'email', nullable: true })
     })
 
     it('maps url fields to string with uri format', () => {
@@ -232,7 +232,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.website).toEqual({ type: 'string', format: 'uri' })
+      expect(props.website).toEqual({ type: 'string', format: 'uri', nullable: true })
     })
 
     it('maps slug fields to string', () => {
@@ -252,7 +252,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.theme).toEqual({ type: 'string' })
+      expect(props.theme).toEqual({ type: 'string', nullable: true })
     })
 
     it('maps media fields to string with uuid format', () => {
@@ -262,7 +262,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.image).toEqual({ type: 'string', format: 'uuid' })
+      expect(props.image).toEqual({ type: 'string', format: 'uuid', nullable: true })
     })
 
     it('maps relation fields to string with uuid format', () => {
@@ -272,7 +272,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.author).toEqual({ type: 'string', format: 'uuid' })
+      expect(props.author).toEqual({ type: 'string', format: 'uuid', nullable: true })
     })
 
     it('maps hasMany relation fields to array of uuids', () => {
@@ -282,7 +282,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.tags).toEqual({ type: 'array', items: { type: 'string', format: 'uuid' } })
+      expect(props.tags).toEqual({ type: 'array', items: { type: 'string', format: 'uuid' }, nullable: true })
     })
 
     it('maps select fields with enum values', () => {
@@ -301,7 +301,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.status).toEqual({ type: 'string', enum: ['draft', 'published'] })
+      expect(props.status).toEqual({ type: 'string', enum: ['draft', 'published'], nullable: true })
     })
 
     it('maps multiselect fields to array with enum items', () => {
@@ -333,7 +333,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.metadata).toEqual({ type: 'object', additionalProperties: true })
+      expect(props.metadata).toEqual({ type: 'object', additionalProperties: true, nullable: true })
     })
 
     it('maps group fields to nested object', () => {
@@ -446,6 +446,37 @@ describe('generateOpenApiSpec()', () => {
 
       expect(inputProps.name).toBeDefined()
       expect(inputProps.hash).toEqual({ type: 'string' })
+    })
+  })
+
+  // REST reads null (and '') on these optional fields as "no value" and returns null for them
+  describe('nullable optional fields', () => {
+    const registry = makeRegistry(
+      collection({
+        slug: 'items',
+        fields: [
+          field.number({ name: 'price' }),
+          field.date({ name: 'due', required: true }),
+          field.text({ name: 'note' }),
+          field.boolean({ name: 'done' }),
+          field.multiselect({ name: 'tags', options: [{ label: 'X', value: 'x' }] })
+        ]
+      })
+    )
+    const spec = generateOpenApiSpec(registry)
+
+    it('marks an optional number nullable in the input and output schemas', () => {
+      const input = spec.components.schemas.itemsInput?.properties as Record<string, Record<string, unknown>>
+      const output = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
+      expect(input.price?.nullable).toBe(true)
+      expect(output.price?.nullable).toBe(true)
+    })
+
+    it('leaves required fields and text, boolean and multiselect without nullable', () => {
+      const input = spec.components.schemas.itemsInput?.properties as Record<string, Record<string, unknown>>
+      for (const name of ['due', 'note', 'done', 'tags']) {
+        expect(input[name]?.nullable).toBeUndefined()
+      }
     })
   })
 
