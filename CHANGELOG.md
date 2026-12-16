@@ -93,9 +93,8 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   the interval (one second to one day). The scheduler publishes with one `UPDATE` per collection:
   it does not run the `beforePublish`/`afterPublish` hooks and writes no revision. On upgrade,
   drafts whose `publish_at` already passed while nothing ran go live within the first interval
-  after the server starts; clear their `publish_at` first if they should stay drafts. A run that
-  fails is logged once, with the database error, and again when publishing works; shutdown waits
-  at most 2 s for the database pool, so it no longer hangs during an outage.
+  after the server starts; clear their `publish_at` first if they should stay drafts. Shutdown
+  waits at most 2 s for the database pool, so it no longer hangs during a database outage.
 - cms: the admin list and array controls work under the admin CSP (#388): the status filter
   queries `_status` and stays marked, filters on names that are not columns are ignored instead
   of emptying the list, `?view=grid` shows the grid on upload collections, select filters and the
@@ -148,7 +147,7 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 - cms: `startPublishScheduler` logs the collection and the database error when a scheduled
   publish fails; it used to drop the error and leave the document a draft with no trace. A
   lasting failure is logged once, again only when the error changes, and a line says when the
-  collection works again.
+  collection works again; the line names the retry delay the timer really uses.
 - cms: autosave no longer writes into a published document. A draft and its published
   document share one row, so every autosave of a published post went straight to the public
   site. The edit view shows autosave on drafts only, and the autosave route answers `409`
