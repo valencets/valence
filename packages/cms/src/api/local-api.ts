@@ -366,15 +366,11 @@ export function createLocalApi (
       if (col.isErr()) return errAsync(col.error)
       const isVersioned = col.value.versions?.drafts === true
 
-      let data = isVersioned && args.draft
+      const data = isVersioned && args.draft
         ? { ...args.data, _status: StatusCode.DRAFT }
         : isVersioned
           ? { ...args.data, _status: StatusCode.PUBLISHED }
           : args.data
-
-      if (args.locale) {
-        data = wrapLocalizedFields(data, col.value.fields, args.locale)
-      }
 
       const fields = col.value.fields
       const beforeValidateHooks = col.value.hooks?.beforeValidate
@@ -389,7 +385,9 @@ export function createLocalApi (
               runFieldHooks('beforeChange', fields, createData, undefined, args.collection)
             )
             const filteredData = applyWriteFilter(fieldData as DocumentData, args.collection, 'create')
-            const result = await unwrapTx(txQb.query(args.collection).insert(filteredData))
+            // Wrapped last, as update merges last: the hooks see the value written, not { [locale]: value }
+            const insertData = args.locale ? wrapLocalizedFields(filteredData, fields, args.locale) : filteredData
+            const result = await unwrapTx(txQb.query(args.collection).insert(insertData))
             const afterResult = await unwrapTx(
               runFieldHooks('afterChange', fields, result, result.id as string | undefined, args.collection)
             )
