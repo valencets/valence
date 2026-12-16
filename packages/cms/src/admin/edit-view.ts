@@ -257,7 +257,9 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
   const htmxAttrs = buildHtmxFormAttrs(hasConditionalFields, slug, id, isNew)
   const statusBadge = renderStatusBadge(status)
   const actionButtons = renderActionButtons(isVersioned, isNew)
-  const autosaveIndicator = isVersioned
+  // A draft and its published document share one row, so autosaving a
+  // published document would publish every keystroke. Save or Publish only.
+  const autosaveIndicator = isVersioned && status !== 'published'
     ? `<val-autosave endpoint="/admin/${slug}/${id}/autosave${localeQuery}" csrf-token="${escapeHtml(csrfToken)}"></val-autosave>`
     : ''
   const historySection = historyLink ? `<div class="edit-meta">${historyLink}</div>` : ''

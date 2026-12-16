@@ -878,6 +878,11 @@ export function createAdminRoutes (
             res.end(JSON.stringify({ success: false, error: 'Invalid CSRF token' }))
             return
           }
+          if ((await storedStatus(col, id))._status === 'published') {
+            res.writeHead(409)
+            res.end(JSON.stringify({ success: false, error: 'Autosave is off for published documents; submit the form to keep your changes' }))
+            return
+          }
           const { _csrf, ...data } = formData
           const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(data))
           const validation = zodSchema.safeParse(data)
