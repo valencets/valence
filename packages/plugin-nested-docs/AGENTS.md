@@ -7,6 +7,8 @@ targeted collections: a self-referencing `parent` relation field, a `breadcrumbs
 The hook uses `args.db` (the write's transaction): it walks the parent chain, stores
 `[{ id, label }]` root first, rewrites descendants when the trail changed, and rejects a parent
 loop (the write rolls back). A `beforeChange` hook takes `args.db.lock(slug)` so tree writes take
-turns and concurrent opposite moves cannot both pass. Limits: 100 levels, 10,000 rewritten
+turns and concurrent opposite moves cannot both pass. It goes first, ahead of the collection's own
+`beforeChange` hooks: a user hook that wrote a row through `args.db` and then waited for the lock
+would deadlock with a tree write (tests/integration/nested-docs-lock-order.integration.test.ts). Limits: 100 levels, 10,000 rewritten
 descendants, each refused with its own message. A localized label is read in
 `config.localization.defaultLocale` first. No runtime service beyond those hooks. Repo-wide rules: root `AGENTS.md`.

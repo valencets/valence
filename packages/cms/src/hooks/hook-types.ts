@@ -33,6 +33,8 @@ export interface HookDb {
    * Locks the collection until the write's transaction ends. Another write that asks for the
    * same lock waits, then reads what this one committed. Take it before reading rows a decision
    * depends on (a tree move), so two writes cannot each decide on what the other is changing.
+   * Take it before writing any row, and several collections always in one order, or two writes
+   * can deadlock. A Postgres advisory lock (`pg_advisory_xact_lock`).
    */
   lock (collection: string): ResultAsync<void, CmsError>
 }

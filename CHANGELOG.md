@@ -128,18 +128,24 @@ string and nothing was saved. After each write the `breadcrumbs` JSONB column ho
 trail, root first and the page last (`[{ id, label }]`); when a page's trail changes (renamed or
 moved), the trails of every page below it are rewritten in the same transaction. A move that
 makes a page its own ancestor fails (REST answers 400 with the reason) and changes nothing; tree
-writes to a collection take turns (a `beforeChange` hook takes `args.db.lock`), so two opposite
-moves at once cannot both pass. A chain deeper than 100 levels, or a move or rename that would
+writes to a collection take turns (the plugin's `beforeChange` hook takes `args.db.lock`, ahead
+of the collection's own `beforeChange` hooks), so two opposite moves at once cannot both pass, and
+a hook of yours that writes through `args.db` cannot deadlock with a tree write. A chain deeper than 100 levels, or a move or rename that would
 rewrite more than 10,000 pages below it, is refused with a message saying so. Rows saved before
 this version keep their old breadcrumbs until they or an ancestor are saved again. A localized
 label is read in the config's default locale, or, without text there, the first text stored
 (JSONB orders locale codes by length, then alphabetically).
 
-**@valencets/cms: whole-number and date fields are checked on write.** A `number` field without
-`hasDecimals` (an `INTEGER` column) now refuses a fraction with 400, and a `date` field refuses
-text that is not an ISO 8601 date (`2027-01-31`, optionally with a time and zone). Postgres used
-to refuse these for plain columns, as an error instead of a 400; a localized field stored them in
-its JSONB. Send `hasDecimals: true` for fractions and ISO dates from clients.
+**@valencets/cms: whole-number and date fields are checked on write, and some dates that used
+to be stored are refused.** A `number` field without `hasDecimals` (an `INTEGER` column) now
+refuses a fraction, or a value outside -2147483648 to 2147483647, with 400. A `date` field now
+takes only ISO 8601 on a real calendar day: `2027-01-31`, optionally with a time and a zone such
+as `Z`, `+05`, `+05:30` or `-0800`. Before, a plain date field passed the text to JavaScript's date
+parser, so other forms such as `2027/01/31`, `Jan 31 2027` and `1/31/2027` were stored, and an
+impossible day such as `2024-02-30` was stored as the next real one (2024-03-01); these now get
+400. A localized field stored any of these values as text in its JSONB. The admin date input
+posts `YYYY-MM-DD` and is not affected. Send ISO dates from other clients, and `hasDecimals: true`
+for fractions.
 
 **@valencets/cms: REST checks `publish_at` instead of dropping it, and a manual publish clears
 it.** `POST` and `PATCH` used to strip `publish_at` from the body without a word. A body that
@@ -161,7 +167,9 @@ unpublished.
   every locale read of the collection answer 500; read without a locale to see the raw value.
 - cms: `beforeChange` and `afterChange` hooks get `args.db.lock(collection)`, a lock held until
   the write's transaction ends. A write that asks for the same lock waits, then reads what the
-  first committed.
+  first committed. Take it before writing any row, and when a hook locks several collections, in
+  the same order everywhere, or two writes can deadlock (Postgres fails one of them). It is a
+  Postgres advisory lock; the Postgres pool is the only database `@valencets/cms` supports.
 
 - cms: admin Save Draft on a post whose schedule has passed (with `scheduledPublish` off, or
   before the next check) no longer fails with "publish_at must be in the future". The form sends
@@ -309,3 +317,5 @@ unpublished.
   rewrites the stored breadcrumbs of its published children (found by reading the code, not tested).
 - cms: the publish scheduler publishes with one `UPDATE` and runs no hooks, so fields'
   `afterChange` and the collection's change hooks run on a manual publish only.
+- cms: unpublishing runs the `beforeUnpublish`/`afterUnpublish` hooks only, not the change hooks,
+  so plugin-nested-docs does not touch breadcrumbs on an unpublish.
