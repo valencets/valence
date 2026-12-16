@@ -400,4 +400,12 @@ describe('defineConfig scheduledPublish', () => {
     const result = defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: 10 } })
     expect(result.isErr()).toBe(true)
   })
+
+  // Node runs a setInterval delay above 2^31-1 ms (about 24.8 days) every 1 ms instead
+  it('returns Err for an interval above one day', () => {
+    const thirtyDays = 30 * 24 * 60 * 60 * 1000
+    expect(defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: thirtyDays } }).isErr()).toBe(true)
+    expect(defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: 86_400_001 } }).isErr()).toBe(true)
+    expect(defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: 86_400_000 } }).isOk()).toBe(true)
+  })
 })
