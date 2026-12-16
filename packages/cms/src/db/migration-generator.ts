@@ -322,7 +322,15 @@ function localizeStatements (slug: string, f: FieldConfig, locale: string): stri
   const alter = `ALTER TABLE "${slug}" ALTER COLUMN "${name}" TYPE JSONB USING CASE WHEN "${name}" IS NULL THEN NULL ELSE jsonb_build_object('${locale}', "${name}") END;`
   const check = getSelectCheck(f, true)
   if (!check) return [alter]
-  return [dropColumnChecksStatement(slug, name), alter, `ALTER TABLE "${slug}" ADD ${check};`]
+  const comment = `-- ${slug}.${name} becomes JSONB: this drops every CHECK on ${slug}.${name} alone and adds back only its option check.`
+  return [comment, dropColumnChecksStatement(slug, name), alter, `ALTER TABLE "${slug}" ADD ${check};`]
+}
+
+// `valence migrate` discards NOTICEs, so the DO block's report of each dropped check
+// reaches nobody. The plan says it up front instead, with the one way the step can fail.
+function localizeSelectNote (slug: string, name: string): string {
+  return `${slug}.${name} becomes JSONB: the migration drops every CHECK on ${slug}.${name} alone and adds back only its option check, so a check added by hand to that column is gone afterwards. ` +
+    'If the options changed since the column was created, a row holding a value that is no longer an option makes the migration fail and roll back; fix those rows first.'
 }
 
 function tableNotes (slug: string, entries: readonly ColumnEntry[], columns: ReadonlyMap<string, string>): string[] {
@@ -363,7 +371,8 @@ function syncTable (collection: CollectionConfig, columns: ReadonlyMap<string, s
     : []
 
   const statements = [...addColumnStatements(slug, added), ...fieldResult.value, ...localized, ...search]
-  return ok({ statements, notes: tableNotes(slug, entries, columns) })
+  const selectNotes = toLocalize.filter(f => getSelectCheck(f, true) !== '').map(f => localizeSelectNote(slug, f.name))
+  return ok({ statements, notes: [...selectNotes, ...tableNotes(slug, entries, columns)] })
 }
 
 /**
