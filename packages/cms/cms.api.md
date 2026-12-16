@@ -1031,6 +1031,9 @@ export interface RowFieldConfig extends FieldBaseConfig {
     readonly type: 'row';
 }
 
+// @public
+export function runBeforeValidate(col: CollectionConfig, data: HookData, id?: string): ResultAsync<HookData, CmsError>;
+
 // @public (undocumented)
 export function runFieldHooks(hookName: 'beforeValidate' | 'beforeChange' | 'afterChange' | 'afterRead', fields: readonly FieldConfig[], data: HookData, id?: string, collection?: string, db?: HookDb): ResultAsync<HookData, CmsError>;
 

@@ -102,6 +102,21 @@ number is expected may need a `typeof` check. `beforeChange` and `afterChange` h
 `args.db` (`HookDb`: `findByID`, `find`, `update`) bound to the write's transaction; its
 writes run no hooks.
 
+**@valencets/cms: `beforeValidate` runs before validation, in REST and the admin too.** The
+REST API and the admin validated the body first, so a `beforeValidate` hook could not fill a
+required field (the README's `slug` made from the title was refused with 400). Every write path
+now runs the fields' and then the collection's `beforeValidate` once, before validation, through
+`runBeforeValidate` (exported for custom routes), and validates what the hooks return. These
+hooks now see the body as the client sent it, before any coercion: admin form values arrive as
+strings, as the form posts them. A hook that fails answers 400 with its message in REST, shows it
+on the admin form, and answers 400 in autosave; nothing is written. A REST body that is not a JSON
+object is refused before the hooks run. On an auth collection the strict schema now also checks
+the hooks' output, so a `beforeValidate` hook may not set `role` or the auth fields through REST;
+set those in `beforeChange`. In REST and the admin, `publish_at` is taken out of the body and
+checked on its own before the hooks run, so these hooks do not see it and cannot set it. Code
+that calls the Local API after running the hooks itself passes `skipBeforeValidate: true` to
+`create`/`update`.
+
 **@valencets/plugin-seo: the auto-title fills the seo group.** The hook wrote a `seo.metaTitle`
 key, which no collection accepts; with collection hooks running, that would have failed every
 create. It now sets `seo.metaTitle` from `titleField` (plus `metaTitleSuffix`, cut to the field's
@@ -294,7 +309,3 @@ unpublished.
   rewrites the stored breadcrumbs of its published children (found by reading the code, not tested).
 - cms: the publish scheduler publishes with one `UPDATE` and runs no hooks, so fields'
   `afterChange` and the collection's change hooks run on a manual publish only.
-
-- cms: the REST API and the admin validate a body before the Local API runs `beforeValidate`
-  hooks, so such a hook cannot fill in a required field (a `slug` made from the title); make the
-  field optional or fill it in the client.
