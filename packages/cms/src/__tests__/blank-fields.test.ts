@@ -144,4 +144,12 @@ describe('admin select input', () => {
     const html = renderFieldInput(field.select({ name: 'kind', required: true, options }), '')
     expect(html).not.toContain('value=""')
   })
+
+  // A value no longer among the options was shown as None (or the first option), so saving
+  // the form changed it without a word. Kept and selected, the save names the field instead.
+  it.each([false, true])('keeps a stored value that is no longer an option selected (required: %s)', (required) => {
+    const html = renderFieldInput(field.select({ name: 'kind', required, options }), 'old<x>')
+    expect(html).toContain('<option value="old&lt;x&gt;" selected>old&lt;x&gt; (not an option)</option>')
+    expect(html).not.toContain('<option value="" selected>')
+  })
 })
