@@ -236,6 +236,20 @@ describe('generateGraphQLSchema', () => {
       expect(fields['title']).toBeDefined()
       expect(fields['body']).toBeDefined()
     })
+
+    it('lets a create leave out a required field that has a default (the Local API fills it)', () => {
+      const schema = generateGraphQLSchema([{
+        slug: 'members',
+        timestamps: false,
+        fields: [
+          { type: 'text', name: 'name', required: true },
+          { type: 'text', name: 'role', required: true, defaultValue: 'editor' }
+        ]
+      }])
+      const fields = (schema.getType('MemberInput') as GraphQLInputObjectType).getFields()
+      expect(fields['name']?.type).toBeInstanceOf(GraphQLNonNull)
+      expect(fields['role']?.type).toBe(GraphQLString)
+    })
   })
 
   describe('multiple collections', () => {
