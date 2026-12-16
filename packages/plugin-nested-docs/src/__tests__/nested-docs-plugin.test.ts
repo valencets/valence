@@ -217,7 +217,7 @@ describe('nestedDocsPlugin', () => {
     it('locks the collection before it reads the chain, in beforeChange and afterChange', async () => {
       const config = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }])
       const pages = nestedDocsPlugin({ collections: ['pages'] })(config).collections[0]
-      const before = pages?.hooks?.beforeChange?.at(-1)
+      const before = pages?.hooks?.beforeChange?.[0]
       const db = fakeDb([{ id: 'a', title: 'A', parent: null }])
       expect(before).toBeDefined()
       await before?.({ data: { title: 'A' }, collection: 'pages', db })

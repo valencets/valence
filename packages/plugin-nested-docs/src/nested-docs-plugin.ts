@@ -171,7 +171,9 @@ function injectNestedDocFields (col: CollectionConfig, opts: NestedDocsPluginOpt
   const existingAfterChange = col.hooks?.afterChange ?? []
   const names = { parent: parentFieldName, breadcrumbs: breadcrumbFieldName, label: labelFieldName, defaultLocale }
   const afterChange = [...existingAfterChange, makeBreadcrumbHook(col.slug, names)]
-  const beforeChange = [...(col.hooks?.beforeChange ?? []), makeLockHook(col.slug)]
+  // The lock goes first: a user hook that writes a row through args.db and only then waited for
+  // the tree lock would deadlock with a tree write that holds the lock and waits for that row
+  const beforeChange = [makeLockHook(col.slug), ...(col.hooks?.beforeChange ?? [])]
 
   return {
     ...col,
