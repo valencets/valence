@@ -204,7 +204,9 @@ function buildInputFields (
   const result: GraphQLInputFieldConfigMap = {}
   for (const field of fields) {
     const inputType = resolveInputType(field, scope)
-    const wrapped = field.required === true
+    // The Local API fills a left-out field from its default (never a password's)
+    const hasDefault = field.defaultValue !== undefined && field.defaultValue !== null && field.type !== 'password'
+    const wrapped = field.required === true && !hasDefault
       ? new GraphQLNonNull(inputType)
       : inputType
     result[field.name] = { type: wrapped }
