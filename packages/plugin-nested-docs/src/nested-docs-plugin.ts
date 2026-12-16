@@ -14,6 +14,8 @@ interface FieldNames {
   readonly parent: string
   readonly breadcrumbs: string
   readonly label: string
+  /** The config's default locale: a localized label is read in it first. */
+  readonly defaultLocale: string | null
 }
 
 type Step = { readonly ok: true } | { readonly ok: false, readonly message: string }
@@ -23,13 +25,18 @@ type Row = { readonly [key: string]: HookValue }
 
 // Deeper than any real site tree; stops a broken chain from walking forever
 const MAX_DEPTH = 100
+// Most pages one move or rename may rewrite below it, all in the write's transaction
+const MAX_DESCENDANTS = MAX_DEPTH * MAX_DEPTH
 
-function labelOf (row: Row, labelField: string): string {
-  const raw = row[labelField]
+function labelOf (row: Row, names: FieldNames): string {
+  const raw = row[names.label]
   if (typeof raw === 'string') return raw
   if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw)
-  // A localized label is a JSONB object of locale to text; take the first text it holds
+  // A localized label is a JSONB object of locale to text: the default locale's text, else the
+  // first text it holds (JSONB orders keys by length, then bytes)
   if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    const preferred = names.defaultLocale === null ? undefined : (raw as Row)[names.defaultLocale]
+    if (typeof preferred === 'string') return preferred
     const first = Object.values(raw).find(v => typeof v === 'string')
     return typeof first === 'string' ? first : ''
   }
@@ -45,19 +52,28 @@ function loopError (slug: string, id: string): { readonly ok: false, readonly me
   return { ok: false, message: `${slug} ${id}: its parent chain loops back on itself` }
 }
 
+function tooDeepError (slug: string, id: string): { readonly ok: false, readonly message: string } {
+  return { ok: false, message: `${slug} ${id}: its parent chain is deeper than ${MAX_DEPTH} levels` }
+}
+
+function tooManyError (slug: string, id: string): { readonly ok: false, readonly message: string } {
+  return { ok: false, message: `${slug} ${id}: more than ${MAX_DESCENDANTS} pages below it would need new breadcrumbs` }
+}
+
 /** The ancestors of a row, root first, read live so labels and moves are always current. */
 async function ancestorsOf (db: HookDb, slug: string, row: Row, selfId: string, names: FieldNames): Promise<Trail> {
   const chain: BreadcrumbEntry[] = []
   const seen = new Set([selfId])
   let parentId = parentIdOf(row, names.parent)
   while (parentId !== null) {
-    if (seen.has(parentId) || chain.length >= MAX_DEPTH) return loopError(slug, selfId)
+    if (seen.has(parentId)) return loopError(slug, selfId)
+    if (chain.length >= MAX_DEPTH) return tooDeepError(slug, selfId)
     seen.add(parentId)
     const found = await db.findByID(slug, parentId)
     if (found.isErr()) return { ok: false, message: found.error.message }
     // A parent that is gone (soft-deleted) ends the trail
     if (found.value === null) break
-    chain.unshift({ id: parentId, label: labelOf(found.value, names.label) })
+    chain.unshift({ id: parentId, label: labelOf(found.value, names) })
     parentId = parentIdOf(found.value, names.parent)
   }
   return { ok: true, crumbs: chain }
@@ -75,15 +91,30 @@ async function rewriteDescendants (
   const children = await db.find(slug, { [names.parent]: parentId })
   if (children.isErr()) return { ok: false, message: children.error.message }
   for (const child of children.value) {
-    if (seen.has(child.id) || seen.size >= MAX_DEPTH * MAX_DEPTH) return loopError(slug, child.id)
+    if (seen.has(child.id)) return loopError(slug, child.id)
+    if (seen.size > MAX_DESCENDANTS) return tooManyError(slug, [...seen][0] ?? child.id)
     seen.add(child.id)
-    const trail = [...parentTrail, { id: child.id, label: labelOf(child, names.label) }]
+    const trail = [...parentTrail, { id: child.id, label: labelOf(child, names) }]
     const written = await db.update(slug, child.id, { [names.breadcrumbs]: trail })
     if (written.isErr()) return { ok: false, message: written.error.message }
     const deeper = await rewriteDescendants(db, slug, child.id, trail, names, seen)
     if (!deeper.ok) return deeper
   }
   return { ok: true }
+}
+
+/**
+ * Runs before the row is written. Under READ COMMITTED two moves at once (A under B, B under A)
+ * would each read the other's old parent and both pass; the collection lock makes tree writes
+ * take turns, so the second reads the first's committed move and is refused as a loop.
+ */
+function makeLockHook (slug: string) {
+  return async (args: HookArgs): Promise<HookData | undefined> => {
+    if (args.db === undefined) return undefined
+    const locked = await args.db.lock(slug)
+    if (locked.isErr()) return Promise.reject(new Error(locked.error.message))
+    return undefined
+  }
 }
 
 /**
@@ -95,9 +126,12 @@ function makeBreadcrumbHook (slug: string, names: FieldNames) {
     const db = args.db
     const id = args.id
     if (db === undefined || id === undefined) return undefined
+    // Again here, for a write path that ran no beforeChange; a lock already held is a no-op
+    const locked = await db.lock(slug)
+    if (locked.isErr()) return Promise.reject(new Error(locked.error.message))
     const above = await ancestorsOf(db, slug, args.data, id, names)
     if (!above.ok) return Promise.reject(new Error(above.message))
-    const trail = [...above.crumbs, { id, label: labelOf(args.data, names.label) }]
+    const trail = [...above.crumbs, { id, label: labelOf(args.data, names) }]
     if (JSON.stringify(args.data[names.breadcrumbs]) === JSON.stringify(trail)) return undefined
 
     const written = await db.update(slug, id, { [names.breadcrumbs]: trail })
@@ -108,7 +142,7 @@ function makeBreadcrumbHook (slug: string, names: FieldNames) {
   }
 }
 
-function injectNestedDocFields (col: CollectionConfig, opts: NestedDocsPluginOptions): CollectionConfig {
+function injectNestedDocFields (col: CollectionConfig, opts: NestedDocsPluginOptions, defaultLocale: string | null): CollectionConfig {
   if (!opts.collections.includes(col.slug)) return col
 
   const parentFieldName = opts.parentField ?? 'parent'
@@ -135,14 +169,16 @@ function injectNestedDocFields (col: CollectionConfig, opts: NestedDocsPluginOpt
   }
 
   const existingAfterChange = col.hooks?.afterChange ?? []
-  const breadcrumbHook = makeBreadcrumbHook(col.slug, { parent: parentFieldName, breadcrumbs: breadcrumbFieldName, label: labelFieldName })
-  const afterChange = [...existingAfterChange, breadcrumbHook]
+  const names = { parent: parentFieldName, breadcrumbs: breadcrumbFieldName, label: labelFieldName, defaultLocale }
+  const afterChange = [...existingAfterChange, makeBreadcrumbHook(col.slug, names)]
+  const beforeChange = [...(col.hooks?.beforeChange ?? []), makeLockHook(col.slug)]
 
   return {
     ...col,
     fields: [...col.fields, parentRelationField, breadcrumbsJsonField],
     hooks: {
       ...col.hooks,
+      beforeChange,
       afterChange
     }
   }
@@ -151,6 +187,6 @@ function injectNestedDocFields (col: CollectionConfig, opts: NestedDocsPluginOpt
 export function nestedDocsPlugin (opts: NestedDocsPluginOptions): (config: CmsConfig) => CmsConfig {
   return (config) => ({
     ...config,
-    collections: config.collections.map(col => injectNestedDocFields(col, opts))
+    collections: config.collections.map(col => injectNestedDocFields(col, opts, config.localization?.defaultLocale ?? null))
   })
 }
