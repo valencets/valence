@@ -103,9 +103,12 @@ function localeExtract (state: QueryState, locale: string, f: string): string {
   const safeLocale = escapeLocale(locale)
   const safeDefault = escapeLocale(state.defaultLocale ?? locale)
   const text = `COALESCE("${f}"->>'${safeLocale}', "${f}"->>'${safeDefault}')`
-  // ->> yields text: cast back to the column's own type so numbers sort and compare as numbers
+  // ->> yields text: cast back to the column's own type so numbers sort and compare as numbers.
+  // JSONB can hold a value the type refuses (1.5 in an integer field); a plain cast would fail
+  // the whole query, so such a value reads as null instead.
   const sqlType = state.localizedTypes.get(f)
-  return sqlType === undefined ? text : `(${text})::${sqlType}`
+  if (sqlType === undefined) return text
+  return `(CASE WHEN pg_input_is_valid(${text}, '${sqlType.toLowerCase()}') THEN (${text})::${sqlType} END)`
 }
 
 /**

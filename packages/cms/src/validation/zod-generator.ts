@@ -39,6 +39,11 @@ function buildTextSchema (field: FieldConfig): ZodTypeAny {
 
 function buildNumberSchema (field: FieldConfig): ZodTypeAny {
   let schema = z.coerce.number()
+  // Without hasDecimals the column is INTEGER: refuse a fraction here rather than in Postgres,
+  // or, for a localized field stored as JSONB, never
+  if (!('hasDecimals' in field && field.hasDecimals === true)) {
+    schema = schema.int()
+  }
   if ('min' in field && field.min !== undefined) {
     schema = schema.min(field.min)
   }
@@ -67,13 +72,21 @@ function buildSelectSchema (field: FieldConfig): ZodTypeAny {
   return z.string()
 }
 
+// An ISO 8601 date, optionally with a time and zone, that is a real calendar date
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?$/
+
+function isIsoDate (val: string): boolean {
+  return ISO_DATE.test(val) && !Number.isNaN(new Date(val).getTime())
+}
+
 function buildDateSchema (field: FieldConfig): ZodTypeAny {
+  const date = z.string().refine(isIsoDate, { message: 'Must be an ISO 8601 date' })
   if (field.required) {
-    return z.string().min(1)
+    return date
   }
   return z.preprocess(
     (val) => (typeof val === 'string' && val === '') ? undefined : val,
-    z.string().optional()
+    date.optional()
   )
 }
 
