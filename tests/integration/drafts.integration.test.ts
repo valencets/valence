@@ -128,6 +128,34 @@ describe('draft documents (#376)', () => {
     expect(res.text).toContain(`/admin/posts/${id}/unpublish`)
   })
 
+  // Lead from review: the editor runs autosave on published documents too, and
+  // the autosave route updated the live row, so half-typed edits went public.
+  it('autosave on a published post does not change what the public reads', async () => {
+    const id = await createDraft('Live title')
+    const published = await app.cms.api.update({ collection: 'posts', id, data: {}, publish: true })
+    expect(published.isOk()).toBe(true)
+    const edit = await request.get(`/admin/posts/${id}/edit`)
+    const token = /<val-autosave[^>]*csrf-token="([^"]+)"/.exec(edit.text)?.[1] ?? ''
+
+    await request.post(`/admin/posts/${id}/autosave`).type('form').send({ _csrf: token, title: 'Half-typed tit' })
+
+    const pub = await request.get(`/api/posts/${id}`)
+    expect(pub.status).toBe(200)
+    expect(pub.body.title ?? pub.body.data?.title).toBe('Live title')
+  })
+
+  it('autosave still saves a draft', async () => {
+    const id = await createDraft('Draft title')
+    const edit = await request.get(`/admin/posts/${id}/edit`)
+    const token = /<val-autosave[^>]*csrf-token="([^"]+)"/.exec(edit.text)?.[1] ?? ''
+
+    const res = await request.post(`/admin/posts/${id}/autosave`).type('form').send({ _csrf: token, title: 'Draft title 2' })
+
+    expect(res.status).toBe(200)
+    const row = await app.cms.api.findByID({ collection: 'posts', id, includeDrafts: true })
+    expect(row.isOk() && row.value?.title).toBe('Draft title 2')
+  })
+
   it('public REST reads by ID still hide drafts', async () => {
     const id = await createDraft('Hidden')
 

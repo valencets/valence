@@ -147,6 +147,32 @@ describe('autosave endpoint POST handler', () => {
     expect(contentTypeCall?.[1]).toContain('application/json')
   })
 
+  // Drafts live in the same row as the published document, so writing an
+  // autosave into a published row puts half-typed edits on the public site.
+  it('refuses to autosave a published document and leaves the row alone', async () => {
+    const registry = createCollectionRegistry()
+    registry.register(makeVersionedCollection())
+    const pool = makeSequentialPool([
+      [{ id: 'abc', title: 'Live', slug: 'live', _status: 'published' }]
+    ])
+    const routes = createAdminRoutes(pool, registry, { requireAuth: false })
+    let htmlBody = ''
+    const getReq: MockIncomingMessage = { headers: {}, url: '/admin/posts/abc/edit', method: 'GET', on: vi.fn(), removeAllListeners: vi.fn() }
+    const getRes: MockServerResponse = { writeHead: vi.fn(), end: vi.fn((data: string) => { htmlBody = data }), setHeader: vi.fn(), body: '', statusCode: 200 }
+    await routes.get('/admin/posts/:id/edit')!.GET!(asReq(getReq), asRes(getRes), { id: 'abc' })
+    const csrfToken = htmlBody.match(/name="_csrf" value="([^"]+)"/)![1]!
+
+    const req = makeMockReq(`_csrf=${encodeURIComponent(csrfToken)}&title=Half+typ`)
+    const res = makeMockRes()
+    await routes.get('/admin/posts/:id/autosave')!.POST!(req, res, { id: 'abc' })
+
+    expect(res.writeHead.mock.calls[0]?.[0]).toBe(409)
+    const body = JSON.parse(res.end.mock.calls[0]?.[0] ?? '{}') as { success: boolean; error: string }
+    expect(body.success).toBe(false)
+    expect(body.error).toContain('published')
+    expect(vi.mocked(pool.sql.begin)).not.toHaveBeenCalled()
+  })
+
   it('returns 400 when body parse fails', async () => {
     const registry = createCollectionRegistry()
     registry.register(makeVersionedCollection())
@@ -180,6 +206,11 @@ describe('autosave indicator HTML in edit view', () => {
   it('renders autosave indicator for versioned collection on new doc', () => {
     const html = renderEditView(makeVersionedCollection(), null)
     expect(html).toContain('val-autosave')
+  })
+
+  it('does NOT render autosave indicator for a published doc', () => {
+    const html = renderEditView(makeVersionedCollection(), { id: '1', title: 'Test', body: '', slug: '', _status: 'published' })
+    expect(html).not.toContain('val-autosave')
   })
 
   it('does NOT render autosave indicator for non-versioned collection', () => {
