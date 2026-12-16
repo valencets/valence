@@ -113,4 +113,19 @@ describe('plugin-nested-docs breadcrumbs in real Postgres', () => {
     const rows = await pool.sql.unsafe('SELECT parent FROM "pages" WHERE id = $1', [home.id])
     expect(rows[0]?.parent).toBeNull()
   })
+
+  it('two opposite moves at once never save a parent loop', async () => {
+    for (let k = 0; k < 10; k++) {
+      const a = await create(`A${k}`)
+      const b = await create(`B${k}`)
+      const [ra, rb] = await Promise.all([
+        request.patch(`/api/pages/${a.id}`).set('Content-Type', 'application/json').send({ parent: b.id }),
+        request.patch(`/api/pages/${b.id}`).set('Content-Type', 'application/json').send({ parent: a.id })
+      ])
+      expect([ra.status, rb.status].sort()).toEqual([200, 400])
+      const rows = await pool.sql.unsafe('SELECT id, parent FROM "pages" WHERE id IN ($1, $2)', [a.id, b.id])
+      const parents = rows.filter(r => r.parent !== null)
+      expect(parents).toHaveLength(1)
+    }
+  }, 60_000)
 })

@@ -14,13 +14,20 @@ type Row = { readonly id: string, readonly [key: string]: HookValue }
 
 interface FakeDb extends HookDb {
   readonly rows: Map<string, Row>
+  readonly locks: string[]
 }
 
 function fakeDb (seed: readonly Row[], opts: { failReads?: boolean } = {}): FakeDb {
   const rows = new Map(seed.map(r => [r.id, r]))
   const readError = { code: 'INTERNAL' as const, message: 'read failed' }
+  const locks: string[] = []
   return {
     rows,
+    locks,
+    lock: (collection) => {
+      locks.push(collection)
+      return okAsync(undefined)
+    },
     findByID: (_collection, id) => opts.failReads === true
       ? errAsync(readError)
       : okAsync((rows.get(id) ?? null) as DocumentRow | null),
@@ -34,8 +41,14 @@ function fakeDb (seed: readonly Row[], opts: { failReads?: boolean } = {}): Fake
   }
 }
 
-async function runHook (db: FakeDb, id: string, opts: { labelField?: string, breadcrumbField?: string } = {}): Promise<HookData | undefined> {
-  const config = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }])
+interface RunOpts { labelField?: string, breadcrumbField?: string, defaultLocale?: string }
+
+async function runHook (db: FakeDb, id: string, runOpts: RunOpts = {}): Promise<HookData | undefined> {
+  const { defaultLocale, ...opts } = runOpts
+  const base = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }])
+  const config: CmsConfig = defaultLocale === undefined
+    ? base
+    : { ...base, localization: { defaultLocale, locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }] } }
   const result = nestedDocsPlugin({ collections: ['pages'], ...opts })(config)
   const hook = result.collections[0]?.hooks?.afterChange?.[0]
   const row = db.rows.get(id)
@@ -192,6 +205,34 @@ describe('nestedDocsPlugin', () => {
         { id: 'b', title: 'B', parent: 'a' }
       ])
       await expect(runHook(db, 'a')).rejects.toThrow(/loop/)
+    })
+
+    it('says a chain deeper than 100 levels is too deep, not a loop', async () => {
+      const chain: Row[] = Array.from({ length: 102 }, (_, i) => ({ id: `p${i}`, title: `P${i}`, parent: i === 0 ? null : `p${i - 1}` }))
+      const db = fakeDb(chain)
+      await expect(runHook(db, 'p101')).rejects.toThrow(/deeper than 100/)
+      await expect(runHook(db, 'p100')).resolves.toBeDefined()
+    })
+
+    it('locks the collection before it reads the chain, in beforeChange and afterChange', async () => {
+      const config = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }])
+      const pages = nestedDocsPlugin({ collections: ['pages'] })(config).collections[0]
+      const before = pages?.hooks?.beforeChange?.at(-1)
+      const db = fakeDb([{ id: 'a', title: 'A', parent: null }])
+      expect(before).toBeDefined()
+      await before?.({ data: { title: 'A' }, collection: 'pages', db })
+      expect(db.locks).toEqual(['pages'])
+      await runHook(db, 'a')
+      expect(db.locks).toEqual(['pages', 'pages'])
+    })
+
+    it('labels a localized title in the default locale when it has one', async () => {
+      const db = fakeDb([
+        { id: 'a', title: { en: 'Home', es: 'Inicio' }, parent: null },
+        { id: 'b', title: { en: 'Docs' }, parent: 'a' }
+      ])
+      await runHook(db, 'b', { defaultLocale: 'es' })
+      expect(db.rows.get('b')?.breadcrumbs).toEqual([{ id: 'a', label: 'Inicio' }, { id: 'b', label: 'Docs' }])
     })
 
     it('fails the write when a read fails', async () => {
