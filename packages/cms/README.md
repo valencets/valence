@@ -476,6 +476,10 @@ const access: CollectionAccess = {
 
 Lifecycle hooks for collections. Hooks execute sequentially. Return data to transform it through the chain, or `undefined` to pass through.
 
+A create or update runs, in order: the fields' `beforeValidate`, the collection's `beforeValidate`, the collection's `beforeChange`, the fields' `beforeChange`, the write (inside `beforePublish`/`afterPublish` when publishing), the fields' `afterChange`, and the collection's `afterChange`. The REST API and the admin validate the body before these run, so a `beforeValidate` hook cannot fill in a required field.
+
+The change hooks run inside the write's transaction: an error fails the write and rolls it back, and what the last `afterChange` returns is what the caller gets. They receive `args.db` (`findByID`, `find`, `update`), bound to that transaction; its writes run no hooks. Do not await slow side effects such as webhooks in them, as the transaction stays open until they finish.
+
 ```typescript
 import type { CollectionHooks } from '@valencets/cms'
 

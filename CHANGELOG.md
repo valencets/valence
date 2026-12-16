@@ -84,6 +84,37 @@ the previous code for these errors must match `CONNECTION_FAILED`.
 **@valencets/telemetry: beacon bodies are capped at 64 KB.** A body over `maxBodyBytes`
 (default `DEFAULT_BEACON_MAX_BYTES`, 64 KB) gets 413; it is the one answer that is not 200.
 
+**@valencets/cms: collection `beforeChange` and `afterChange` hooks and field `beforeValidate`
+hooks run.** They were accepted and never called. A create or update now runs, in order: the
+fields' `beforeValidate`, the collection's `beforeValidate`, the collection's `beforeChange`, the
+fields' `beforeChange`, the write (with `beforePublish`/`afterPublish` right around it when
+publishing), the fields' `afterChange`, then the collection's `afterChange`. Configs that
+registered these hooks will see them run for the first time. The change hooks run inside the
+write's transaction: an error in one fails the write and rolls it back, and a slow hook (a
+webhook call) holds the transaction open, so send notifications without awaiting them. What the
+last `afterChange` returns is what `create`/`update` and the REST API return; return `undefined`
+to pass the row through. Publishing now also runs the fields' `afterChange`, which it skipped.
+
+**@valencets/cms: hook data can hold objects and arrays.** `HookData` values are now `HookValue`:
+a column value, or the JSON of a group, array, blocks or json field, which is what hooks were
+already handed at runtime. TypeScript code that passed `args.data.<name>` where a string or
+number is expected may need a `typeof` check. `beforeChange` and `afterChange` hooks also get
+`args.db` (`HookDb`: `findByID`, `find`, `update`) bound to the write's transaction; its
+writes run no hooks.
+
+**@valencets/plugin-seo: the auto-title fills the seo group.** The hook wrote a `seo.metaTitle`
+key, which no collection accepts; with collection hooks running, that would have failed every
+create. It now sets `seo.metaTitle` from `titleField` (plus `metaTitleSuffix`, cut to the field's
+60 characters) when it is empty, keeps the rest of a sent group, and leaves an update that sends
+no `seo` group alone, so renaming a post does not change or wipe its stored SEO fields.
+
+**@valencets/plugin-nested-docs: breadcrumbs are stored.** The hook returned `[self]` as a JSON
+string and nothing was saved. After each write the `breadcrumbs` JSONB column holds the whole
+trail, root first and the page last (`[{ id, label }]`); when a page's trail changes (renamed or
+moved), the trails of every page below it are rewritten in the same transaction. A move that
+makes a page its own ancestor fails (REST answers 400 with the reason) and changes nothing.
+Rows saved before this version keep their old breadcrumbs until they or an ancestor are saved
+again. A localized label uses the first locale stored in it.
 **@valencets/cms: REST checks `publish_at` instead of dropping it, and a manual publish clears
 it.** `POST` and `PATCH` used to strip `publish_at` from the body without a word. A body that
 carries it is now checked (see Fixes and additions) and answered with 400 when the request cannot
@@ -94,6 +125,11 @@ sets `publish_at` to null, so a stale schedule can no longer publish a document 
 unpublished.
 
 ### Fixes and additions
+
+- cms: a localized number, boolean or date read with a locale keeps its type. `?locale=es&sort=rank`
+  ordered 10, 2, 9 in REST and the admin list, numbers came back as strings, and
+  `?locale=es&featured=true` on a localized boolean answered 500 (`text = boolean`). The
+  value is now cast to the column's own type for select, filter and sort.
 
 - cms: admin Save Draft on a post whose schedule has passed (with `scheduledPublish` off, or
   before the next check) no longer fails with "publish_at must be in the future". The form sends
@@ -134,8 +170,7 @@ unpublished.
   Tables created by the old generator keep the old trigger function: regenerate the
   `<slug>_search_update()` function (the `CREATE OR REPLACE FUNCTION` block of the new SQL) to fix
   them. `create` with a `locale` also stored the value as a JSON string instead of an object.
-- cms: an `update` with a `locale` runs the same hooks as any update (the collection's
-  `beforeValidate`, the fields' `beforeChange` and `afterChange`, the publish hooks). It skipped
+- cms: an `update` with a `locale` runs the same hooks as any update. It skipped
   them before, in the Local API and the REST API's `PATCH ?locale=`. Create and update hooks both
   see the plain value written in that locale; create used to hand them `{ "<locale>": value }`.
 - cms: sorting or filtering a localized field with a locale works. The admin list sorted by a
@@ -232,9 +267,6 @@ unpublished.
 
 ### Known gaps
 
-- cms: collection-level `beforeChange` and `afterChange` hooks, and field-level `beforeValidate`
-  hooks, are accepted but never run. What runs on a write: the collection's `beforeValidate`, the
-  fields' `beforeChange` and `afterChange`, and the publish hooks; reads and deletes run their
-  own. The hook examples in the cms and valence READMEs show them anyway. This also leaves
-  `@valencets/plugin-seo`'s auto-title hook (a collection `beforeChange`) and
-  `@valencets/plugin-nested-docs`' breadcrumb hook (a collection `afterChange`) without effect.
+- cms: the REST API and the admin validate a body before the Local API runs `beforeValidate`
+  hooks, so such a hook cannot fill in a required field (a `slug` made from the title); make the
+  field optional or fill it in the client.
