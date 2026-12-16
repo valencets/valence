@@ -7,6 +7,7 @@ import type { WhereOperator, PaginatedResult, SqlValue, WhereClause, WhereCondit
 import { isValidIdentifier, getValidFieldNames, isAllowedField } from './sql-sanitize.js'
 import { flattenFields } from '../schema/field-utils.js'
 import { safeQuery } from './safe-query.js'
+import { getColumnType } from './column-map.js'
 
 const VALID_TS_LANGUAGES = new Set([
   'simple', 'arabic', 'armenian', 'basque', 'catalan', 'danish', 'dutch',
@@ -52,6 +53,8 @@ interface QueryState {
   readonly locale: string | null
   readonly defaultLocale: string | null
   readonly localizedFields: ReadonlySet<string>
+  /** SQL type for localized fields whose value is not text (number, boolean, date). */
+  readonly localizedTypes: ReadonlyMap<string, string>
 }
 
 const OPERATOR_SQL: Record<WhereOperator, string> = {
@@ -89,6 +92,9 @@ function validateDataKeys (data: DocumentData, allowedFields: Set<string>): CmsE
   return null
 }
 
+// Column types whose localized JSONB value is cast back from text; the rest stay text
+const TYPED_LOCALIZED_COLUMNS: ReadonlySet<string> = new Set(['INTEGER', 'NUMERIC', 'BOOLEAN', 'TIMESTAMPTZ'])
+
 function escapeLocale (code: string): string {
   return code.replace(/'/g, "''")
 }
@@ -96,7 +102,10 @@ function escapeLocale (code: string): string {
 function localeExtract (state: QueryState, locale: string, f: string): string {
   const safeLocale = escapeLocale(locale)
   const safeDefault = escapeLocale(state.defaultLocale ?? locale)
-  return `COALESCE("${f}"->>'${safeLocale}', "${f}"->>'${safeDefault}')`
+  const text = `COALESCE("${f}"->>'${safeLocale}', "${f}"->>'${safeDefault}')`
+  // ->> yields text: cast back to the column's own type so numbers sort and compare as numbers
+  const sqlType = state.localizedTypes.get(f)
+  return sqlType === undefined ? text : `(${text})::${sqlType}`
 }
 
 /**
@@ -250,8 +259,13 @@ function createBuilder (
     const fieldErr = validateFields(state, allowedFields)
     if (fieldErr) return { error: fieldErr }
     const isVersioned = result.value.versions?.drafts === true
-    const localizedFields = new Set(flattenFields(collection.fields).filter(f => f.localized === true).map(f => f.name))
-    return { allowedFields, localizedFields, resolved: { ...state, isVersioned } }
+    const localized = flattenFields(collection.fields).filter(f => f.localized === true)
+    const localizedFields = new Set(localized.map(f => f.name))
+    const localizedTypes = new Map(localized.flatMap(f => {
+      const sqlType = getColumnType(f)
+      return TYPED_LOCALIZED_COLUMNS.has(sqlType) ? [[f.name, sqlType] as const] : []
+    }))
+    return { allowedFields, localizedFields, resolved: { ...state, isVersioned, localizedTypes } }
   }
 
   function whereImpl (fieldOrName: string, operatorOrValue: SqlValue | WhereOperator, maybeValue?: SqlValue): CollectionQueryBuilder {
@@ -448,7 +462,8 @@ export function createQueryBuilder (pool: DbPool, registry: CollectionRegistry, 
         searchLanguage: 'english',
         locale: null,
         defaultLocale: defaultLocale ?? null,
-        localizedFields: new Set<string>()
+        localizedFields: new Set<string>(),
+        localizedTypes: new Map<string, string>()
       })
     }
   }
