@@ -227,6 +227,34 @@ describe('admin form: publish_at', () => {
     expect(iso((await rowOf(id))?.publish_at)).toBe(FUTURE)
   })
 
+  // The edit form sends the stored time back on every save; once it had passed,
+  // every Save Draft failed until the editor cleared it (scheduler off or not yet run).
+  it('Save Draft on a post whose schedule has passed saves the edit and keeps the time', async () => {
+    const id = await insertPost('draft', '2000-01-01T09:00:30.000Z')
+    const page = await request.get(`/admin/posts/${id}/edit`)
+    const token = /name="_csrf" value="([^"]+)"/.exec(page.text)?.[1] ?? ''
+    const shown = /name="publish_at"[^>]*value="([^"]*)"/.exec(page.text)?.[1]
+    expect(shown).toBe('2000-01-01T09:00')
+
+    const res = await request.post(`/admin/posts/${id}/edit`).type('form')
+      .send({ _csrf: token, _action: 'draft', title: 'Edited late', publish_at: shown })
+
+    expect(res.status).toBe(302)
+    const row = await rowOf(id)
+    expect(row).toMatchObject({ _status: 'draft', title: 'Edited late' })
+    expect(iso(row?.publish_at)).toBe('2000-01-01T09:00:30.000Z')
+  })
+
+  it('Save Draft still refuses a different time that has passed', async () => {
+    const id = await insertPost('draft', '2000-01-01T09:00:30.000Z')
+    const token = await csrf(`/admin/posts/${id}/edit`)
+    const res = await request.post(`/admin/posts/${id}/edit`).type('form')
+      .send({ _csrf: token, _action: 'draft', title: 'Edited late', publish_at: '2000-01-02T09:00' })
+
+    expect(res.status).toBe(400)
+    expect(await rowOf(id)).toMatchObject({ title: 'Seed' })
+  })
+
   it('a forged CSRF token cannot schedule', async () => {
     const id = await insertPost('draft')
     const res = await request.post(`/admin/posts/${id}/edit`).type('form')

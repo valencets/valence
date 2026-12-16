@@ -75,6 +75,32 @@ describe('resolvePublishAt', () => {
     expect(codeOf(result)).toBe(PublishAtErrorCode.NEEDS_DRAFT)
   })
 
+  // The admin form sends the stored time back on every save. Once it has passed,
+  // the future-only check refused every Save Draft until the editor cleared it.
+  describe('the stored schedule sent back unchanged', () => {
+    const STORED = new Date('2027-01-10T09:00:30.000Z')
+
+    it('keeps a passed schedule on a draft save, to the second', () => {
+      const result = resolvePublishAt({ drafts: true, intent: 'draft', value: '2027-01-10T09:00:00Z', stored: STORED, now: NOW })
+      expect(result.isOk() && result.value).toBe('2027-01-10T09:00:30.000Z')
+    })
+
+    it('reads a stored ISO string the same way', () => {
+      const result = resolvePublishAt({ drafts: true, intent: 'draft', value: '2027-01-10T09:00:00Z', stored: '2027-01-10T09:00:30.000Z', now: NOW })
+      expect(result.isOk() && result.value).toBe('2027-01-10T09:00:30.000Z')
+    })
+
+    it('still refuses a different time that has passed', () => {
+      const result = resolvePublishAt({ drafts: true, intent: 'draft', value: '2027-01-10T09:01:00Z', stored: STORED, now: NOW })
+      expect(codeOf(result)).toBe(PublishAtErrorCode.NOT_FUTURE)
+    })
+
+    it('still refuses it alongside a publish, so a misclick never publishes early', () => {
+      const result = resolvePublishAt({ drafts: true, intent: 'publish', value: '2027-01-10T09:00:00Z', stored: STORED, now: NOW })
+      expect(codeOf(result)).toBe(PublishAtErrorCode.CONFLICTS_WITH_PUBLISH)
+    })
+  })
+
   it('names publish_at in every message', () => {
     const results = [
       resolvePublishAt({ drafts: false, intent: 'keep', value: '2027-01-16T09:30:00Z', now: NOW }),

@@ -161,6 +161,27 @@ describe('admin edit form: saving publish_at', () => {
     expect(writes(pool)).toHaveLength(0)
   })
 
+  it('Save Draft keeps a schedule that has passed when the form sends it back unchanged', async () => {
+    const { pool, routes } = setup([{ id: 'abc', title: 'T', _status: 'draft', publish_at: '2000-01-01T09:00:30.000Z' }])
+    const token = await csrfToken(routes)
+    const res = makeRes()
+    await routes.get('/admin/posts/:id/edit')!.POST!(makeReq('/admin/posts/abc/edit', form({ _csrf: token, _action: 'draft', title: 'T2', publish_at: '2000-01-01T09:00' })), res, { id: 'abc' })
+
+    expect(statusOf(res)).toBe(302)
+    const update = writes(pool).find(c => String(c[0]).startsWith('UPDATE'))
+    expect(update?.[1]).toEqual(expect.arrayContaining(['T2', '2000-01-01T09:00:30.000Z']))
+  })
+
+  it('Save Draft still refuses a past time the editor changed', async () => {
+    const { pool, routes } = setup([{ id: 'abc', title: 'T', _status: 'draft', publish_at: '2000-01-01T09:00:30.000Z' }])
+    const token = await csrfToken(routes)
+    const res = makeRes()
+    await routes.get('/admin/posts/:id/edit')!.POST!(makeReq('/admin/posts/abc/edit', form({ _csrf: token, _action: 'draft', title: 'T2', publish_at: '2000-01-02T09:00' })), res, { id: 'abc' })
+
+    expect(statusOf(res)).toBe(400)
+    expect(writes(pool)).toHaveLength(0)
+  })
+
   it('a bad CSRF token changes nothing', async () => {
     const { pool, routes } = setup()
     const res = makeRes()
