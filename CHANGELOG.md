@@ -100,9 +100,17 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   Tables created by the old generator keep the old trigger function: regenerate the
   `<slug>_search_update()` function (the `CREATE OR REPLACE FUNCTION` block of the new SQL) to fix
   them. `create` with a `locale` also stored the value as a JSON string instead of an object.
-- cms: an `update` with a `locale` runs the collection and field hooks (`beforeValidate`,
-  `beforeChange`, `afterChange`, the publish hooks), as any update does. It skipped them before,
-  in the Local API and the REST API's `PATCH ?locale=`.
+- cms: an `update` with a `locale` runs the same hooks as any update (the collection's
+  `beforeValidate`, the fields' `beforeChange` and `afterChange`, the publish hooks). It skipped
+  them before, in the Local API and the REST API's `PATCH ?locale=`. Create and update hooks both
+  see the plain value written in that locale; create used to hand them `{ "<locale>": value }`.
+- cms: sorting or filtering a localized field with a locale works. The admin list sorted by a
+  localized column came back empty and REST `?locale=es&sort=title` answered 500 (`ORDER BY
+  "title"` was ambiguous); a filter such as `?locale=es&title=Hola` matched nothing. Both now
+  use the value in the requested locale, falling back to the default locale.
+- cms: localized fields inside `row`, `tabs` and `collapsible` layouts are localized everywhere.
+  A create or update with a locale replaced their whole JSONB value with a plain string, losing
+  the other locales, and the admin showed no locale tabs or selector for them.
 - cms: autosave no longer uses up the edit form's CSRF token. On collections with drafts, once
   an autosave had run, the next autosave and the editor's Save Draft or Publish answered 403
   "invalid CSRF token". Autosave now checks the token without using it; the form submit still
@@ -123,3 +131,12 @@ the previous code for these errors must match `CONNECTION_FAILED`.
   seeds every database it migrates, mints `CMS_SECRET` with `crypto.randomBytes` and builds
   cleanly; `--help` works per command; `user:create` takes piped answers and hides the password;
   `valence migrate` names the database it targets.
+
+### Known gaps
+
+- cms: collection-level `beforeChange` and `afterChange` hooks, and field-level `beforeValidate`
+  hooks, are accepted but never run. What runs on a write: the collection's `beforeValidate`, the
+  fields' `beforeChange` and `afterChange`, and the publish hooks; reads and deletes run their
+  own. The hook examples in the cms and valence READMEs show them anyway. This also leaves
+  `@valencets/plugin-seo`'s auto-title hook (a collection `beforeChange`) and
+  `@valencets/plugin-nested-docs`' breadcrumb hook (a collection `afterChange`) without effect.
