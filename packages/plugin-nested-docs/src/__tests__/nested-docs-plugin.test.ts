@@ -1,13 +1,47 @@
 import { describe, it, expect } from 'vitest'
 import { nestedDocsPlugin } from '../nested-docs-plugin.js'
 import type { CmsConfig } from '@valencets/cms'
-import type { RelationFieldConfig, JsonFieldConfig } from '@valencets/cms'
+import type { RelationFieldConfig, JsonFieldConfig, DocumentRow, HookArgs, HookData, HookDb, HookValue } from '@valencets/cms'
+import { okAsync, errAsync } from '@valencets/resultkit'
 
 const makeConfig = (collections: CmsConfig['collections']): CmsConfig => ({
   db: {} as CmsConfig['db'],
   secret: 'test-secret',
   collections
 })
+
+type Row = { readonly id: string, readonly [key: string]: HookValue }
+
+interface FakeDb extends HookDb {
+  readonly rows: Map<string, Row>
+}
+
+function fakeDb (seed: readonly Row[], opts: { failReads?: boolean } = {}): FakeDb {
+  const rows = new Map(seed.map(r => [r.id, r]))
+  const readError = { code: 'INTERNAL' as const, message: 'read failed' }
+  return {
+    rows,
+    findByID: (_collection, id) => opts.failReads === true
+      ? errAsync(readError)
+      : okAsync((rows.get(id) ?? null) as DocumentRow | null),
+    find: (_collection, where) => okAsync([...rows.values()]
+      .filter(r => Object.entries(where).every(([k, v]) => r[k] === v)) as DocumentRow[]),
+    update: (_collection, id, data) => {
+      const next = { ...rows.get(id), ...data, id }
+      rows.set(id, next)
+      return okAsync(next as DocumentRow)
+    }
+  }
+}
+
+async function runHook (db: FakeDb, id: string, opts: { labelField?: string, breadcrumbField?: string } = {}): Promise<HookData | undefined> {
+  const config = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }])
+  const result = nestedDocsPlugin({ collections: ['pages'], ...opts })(config)
+  const hook = result.collections[0]?.hooks?.afterChange?.[0]
+  const row = db.rows.get(id)
+  if (hook === undefined || row === undefined) return undefined
+  return hook({ data: row, id, collection: 'pages', db })
+}
 
 describe('nestedDocsPlugin', () => {
   describe('field injection', () => {
@@ -102,45 +136,8 @@ describe('nestedDocsPlugin', () => {
       expect(pages?.hooks?.afterChange?.length).toBeGreaterThan(0)
     })
 
-    it('afterChange hook sets breadcrumbs with current doc when no parent', async () => {
-      const config = makeConfig([
-        { slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
-      ])
-      const result = nestedDocsPlugin({ collections: ['pages'] })(config)
-      const pages = result.collections.find(c => c.slug === 'pages')
-      const hook = pages?.hooks?.afterChange?.[0]
-      const hookResult = await hook?.({
-        data: { title: 'Home', parent: null },
-        id: 'doc-1',
-        collection: 'pages'
-      })
-      const breadcrumbs = hookResult?.['breadcrumbs']
-      expect(typeof breadcrumbs).toBe('string')
-      const parsed = JSON.parse(String(breadcrumbs))
-      expect(Array.isArray(parsed)).toBe(true)
-      expect(parsed).toHaveLength(1)
-      expect(parsed[0]).toMatchObject({ id: 'doc-1', label: 'Home' })
-    })
-
-    it('afterChange hook sets breadcrumbs with label from title when no parent', async () => {
-      const config = makeConfig([
-        { slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
-      ])
-      const result = nestedDocsPlugin({ collections: ['pages'] })(config)
-      const pages = result.collections.find(c => c.slug === 'pages')
-      const hook = pages?.hooks?.afterChange?.[0]
-      const hookResult = await hook?.({
-        data: { title: 'About Us', parent: null },
-        id: 'doc-2',
-        collection: 'pages'
-      })
-      const breadcrumbs = hookResult?.['breadcrumbs']
-      const parsed = JSON.parse(String(breadcrumbs))
-      expect(parsed[0]).toMatchObject({ label: 'About Us' })
-    })
-
     it('preserves existing afterChange hooks', () => {
-      const existingHook = async ({ data }: { data: Record<string, string | number | boolean | null | readonly string[] | readonly number[] | undefined> }) => ({ ...data, processed: true })
+      const existingHook = async ({ data }: HookArgs) => ({ ...data, processed: true })
       const config = makeConfig([
         {
           slug: 'pages',
@@ -153,55 +150,77 @@ describe('nestedDocsPlugin', () => {
       const pages = result.collections.find(c => c.slug === 'pages')
       expect(pages?.hooks?.afterChange?.length).toBeGreaterThanOrEqual(2)
     })
-  })
 
-  describe('labelField option', () => {
-    it('uses "title" as default label field', async () => {
-      const config = makeConfig([
-        { slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
-      ])
-      const result = nestedDocsPlugin({ collections: ['pages'] })(config)
-      const pages = result.collections.find(c => c.slug === 'pages')
-      const hook = pages?.hooks?.afterChange?.[0]
-      const hookResult = await hook?.({
-        data: { title: 'My Page', name: 'other-field' },
-        id: 'doc-3',
-        collection: 'pages'
-      })
-      const parsed = JSON.parse(String(hookResult?.['breadcrumbs']))
-      expect(parsed[0]).toMatchObject({ label: 'My Page' })
+    it('stores [self] as the trail of a page without a parent', async () => {
+      const db = fakeDb([{ id: 'a', title: 'Home', parent: null }])
+      const out = await runHook(db, 'a')
+      expect(db.rows.get('a')?.breadcrumbs).toEqual([{ id: 'a', label: 'Home' }])
+      expect(out?.breadcrumbs).toEqual([{ id: 'a', label: 'Home' }])
     })
 
-    it('uses custom labelField when provided', async () => {
-      const config = makeConfig([
-        { slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'name' }] }
+    it('stores the whole chain of ancestors, root first', async () => {
+      const db = fakeDb([
+        { id: 'a', title: 'Home', parent: null },
+        { id: 'b', title: 'Docs', parent: 'a' },
+        { id: 'c', title: 'Install', parent: 'b' }
       ])
-      const result = nestedDocsPlugin({ collections: ['pages'], labelField: 'name' })(config)
-      const pages = result.collections.find(c => c.slug === 'pages')
-      const hook = pages?.hooks?.afterChange?.[0]
-      const hookResult = await hook?.({
-        data: { name: 'Custom Label', title: 'ignored' },
-        id: 'doc-4',
-        collection: 'pages'
-      })
-      const parsed = JSON.parse(String(hookResult?.['breadcrumbs']))
-      expect(parsed[0]).toMatchObject({ label: 'Custom Label' })
+      await runHook(db, 'c')
+      expect(db.rows.get('c')?.breadcrumbs).toEqual([
+        { id: 'a', label: 'Home' },
+        { id: 'b', label: 'Docs' },
+        { id: 'c', label: 'Install' }
+      ])
     })
 
-    it('falls back to empty string when labelField value is null', async () => {
-      const config = makeConfig([
-        { slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
+    it('rewrites the trails of every descendant when a page is renamed or moved', async () => {
+      const db = fakeDb([
+        { id: 'a', title: 'Home', parent: null },
+        { id: 'b', title: 'Guide', parent: 'a', breadcrumbs: [{ id: 'a', label: 'Home' }, { id: 'b', label: 'Docs' }] },
+        { id: 'c', title: 'Install', parent: 'b', breadcrumbs: [{ id: 'a', label: 'Home' }, { id: 'b', label: 'Docs' }, { id: 'c', label: 'Install' }] }
       ])
-      const result = nestedDocsPlugin({ collections: ['pages'] })(config)
-      const pages = result.collections.find(c => c.slug === 'pages')
-      const hook = pages?.hooks?.afterChange?.[0]
-      const hookResult = await hook?.({
-        data: { title: null },
-        id: 'doc-5',
-        collection: 'pages'
-      })
-      const parsed = JSON.parse(String(hookResult?.['breadcrumbs']))
-      expect(parsed[0]).toMatchObject({ label: '' })
+      await runHook(db, 'b')
+      expect(db.rows.get('c')?.breadcrumbs).toEqual([
+        { id: 'a', label: 'Home' },
+        { id: 'b', label: 'Guide' },
+        { id: 'c', label: 'Install' }
+      ])
+    })
+
+    it('fails the write when the parent chain loops back to the page', async () => {
+      const db = fakeDb([
+        { id: 'a', title: 'A', parent: 'b' },
+        { id: 'b', title: 'B', parent: 'a' }
+      ])
+      await expect(runHook(db, 'a')).rejects.toThrow(/loop/)
+    })
+
+    it('fails the write when a read fails', async () => {
+      const db = fakeDb([{ id: 'b', title: 'B', parent: 'a' }], { failReads: true })
+      await expect(runHook(db, 'b')).rejects.toThrow(/read failed/)
+    })
+
+    it('uses the labelField option and the first text of a localized label', async () => {
+      const db = fakeDb([
+        { id: 'a', name: { en: 'Home', es: 'Inicio' }, parent: null },
+        { id: 'b', name: 'Docs', parent: 'a' }
+      ])
+      await runHook(db, 'b', { labelField: 'name', breadcrumbField: 'trail' })
+      expect(db.rows.get('b')?.trail).toEqual([{ id: 'a', label: 'Home' }, { id: 'b', label: 'Docs' }])
+    })
+
+    it('uses an empty label when the label is null', async () => {
+      const db = fakeDb([{ id: 'a', title: null, parent: null }])
+      await runHook(db, 'a')
+      expect(db.rows.get('a')?.breadcrumbs).toEqual([{ id: 'a', label: '' }])
+    })
+
+    it('passes the data through when there is no db handle', async () => {
+      const result = nestedDocsPlugin({ collections: ['pages'] })(makeConfig([
+        { slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
+      ]))
+      const hook = result.collections[0]?.hooks?.afterChange?.[0]
+      const out = await hook?.({ data: { id: 'a', title: 'x' }, id: 'a', collection: 'pages' })
+      expect(out).toBeUndefined()
     })
   })
 
