@@ -188,10 +188,11 @@ describe.each(commands)('valence $name — scheduled publish', ({ name, signal }
     closeHangs = true
     const started = Date.now()
     process.emit(signal)
-    for (let i = 0; i < 80 && exited.length === 0; i++) {
+    // Exits after the 2 s pool wait; the slack is for a loaded machine. Before the fix it never exited.
+    for (let i = 0; i < 200 && exited.length === 0; i++) {
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
     expect(exited).toEqual([0])
-    expect(Date.now() - started).toBeLessThan(4_000)
+    expect(Date.now() - started).toBeLessThan(8_000)
   }, 30_000)
 })
