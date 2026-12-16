@@ -112,9 +112,20 @@ no `seo` group alone, so renaming a post does not change or wipe its stored SEO 
 string and nothing was saved. After each write the `breadcrumbs` JSONB column holds the whole
 trail, root first and the page last (`[{ id, label }]`); when a page's trail changes (renamed or
 moved), the trails of every page below it are rewritten in the same transaction. A move that
-makes a page its own ancestor fails (REST answers 400 with the reason) and changes nothing.
-Rows saved before this version keep their old breadcrumbs until they or an ancestor are saved
-again. A localized label uses the first locale stored in it.
+makes a page its own ancestor fails (REST answers 400 with the reason) and changes nothing; tree
+writes to a collection take turns (a `beforeChange` hook takes `args.db.lock`), so two opposite
+moves at once cannot both pass. A chain deeper than 100 levels, or a move or rename that would
+rewrite more than 10,000 pages below it, is refused with a message saying so. Rows saved before
+this version keep their old breadcrumbs until they or an ancestor are saved again. A localized
+label is read in the config's default locale, or, without text there, the first text stored
+(JSONB orders locale codes by length, then alphabetically).
+
+**@valencets/cms: whole-number and date fields are checked on write.** A `number` field without
+`hasDecimals` (an `INTEGER` column) now refuses a fraction with 400, and a `date` field refuses
+text that is not an ISO 8601 date (`2027-01-31`, optionally with a time and zone). Postgres used
+to refuse these for plain columns, as an error instead of a 400; a localized field stored them in
+its JSONB. Send `hasDecimals: true` for fractions and ISO dates from clients.
+
 **@valencets/cms: REST checks `publish_at` instead of dropping it, and a manual publish clears
 it.** `POST` and `PATCH` used to strip `publish_at` from the body without a word. A body that
 carries it is now checked (see Fixes and additions) and answered with 400 when the request cannot
@@ -129,7 +140,13 @@ unpublished.
 - cms: a localized number, boolean or date read with a locale keeps its type. `?locale=es&sort=rank`
   ordered 10, 2, 9 in REST and the admin list, numbers came back as strings, and
   `?locale=es&featured=true` on a localized boolean answered 500 (`text = boolean`). The
-  value is now cast to the column's own type for select, filter and sort.
+  value is now cast to the column's own type for select, filter and sort. A stored value the
+  type refuses (1.5 in a whole-number field, `"next tuesday"` in a date, saved before writes
+  were checked) reads as null in that locale and sorts and filters as null, instead of making
+  every locale read of the collection answer 500; read without a locale to see the raw value.
+- cms: `beforeChange` and `afterChange` hooks get `args.db.lock(collection)`, a lock held until
+  the write's transaction ends. A write that asks for the same lock waits, then reads what the
+  first committed.
 
 - cms: admin Save Draft on a post whose schedule has passed (with `scheduledPublish` off, or
   before the next check) no longer fails with "publish_at must be in the future". The form sends
@@ -266,6 +283,17 @@ unpublished.
   raw JSONB object and took any locale code. `findByID` takes `locale`.
 
 ### Known gaps
+
+- plugin-nested-docs: deleting a page leaves its children pointing at it. Their stored trail
+  keeps it until the child is saved again, which drops it from the trail but keeps the parent id.
+  Whether a delete should move children to the root, be refused, or stay as it is is open.
+- plugin-nested-docs: a move or rename rewrites the pages below it one at a time, two queries
+  each, inside the write's transaction, and tree writes to the collection wait for it. Renaming a
+  root with 2,000 children took about 22 s on a loaded machine.
+- plugin-nested-docs: autosave runs the change hooks, so on a drafts collection renaming a draft
+  rewrites the stored breadcrumbs of its published children (found by reading the code, not tested).
+- cms: the publish scheduler publishes with one `UPDATE` and runs no hooks, so fields'
+  `afterChange` and the collection's change hooks run on a manual publish only.
 
 - cms: the REST API and the admin validate a body before the Local API runs `beforeValidate`
   hooks, so such a hook cannot fill in a required field (a `slug` made from the title); make the

@@ -6,4 +6,7 @@ targeted collections: a self-referencing `parent` relation field, a `breadcrumbs
 `breadcrumbField`/`labelField`). Idempotent: skips collections that already carry the fields.
 The hook uses `args.db` (the write's transaction): it walks the parent chain, stores
 `[{ id, label }]` root first, rewrites descendants when the trail changed, and rejects a parent
-loop (the write rolls back). No runtime service beyond that hook. Repo-wide rules: root `AGENTS.md`.
+loop (the write rolls back). A `beforeChange` hook takes `args.db.lock(slug)` so tree writes take
+turns and concurrent opposite moves cannot both pass. Limits: 100 levels, 10,000 rewritten
+descendants, each refused with its own message. A localized label is read in
+`config.localization.defaultLocale` first. No runtime service beyond those hooks. Repo-wide rules: root `AGENTS.md`.
