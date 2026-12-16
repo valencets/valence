@@ -7,7 +7,7 @@ import { flattenFields } from '../schema/field-utils.js'
 const FIELD_SCHEMA_MAP: Record<string, (field: FieldConfig) => ZodTypeAny> = {
   text: buildTextSchema,
   textarea: buildTextSchema,
-  richtext: buildTextSchema,
+  richtext: buildRichtextSchema,
   number: buildNumberSchema,
   boolean: buildBooleanSchema,
   select: buildSelectSchema,
@@ -50,6 +50,23 @@ function buildTextSchema (field: FieldConfig): ZodTypeAny {
     return schema.refine((val) => !isBlankString(val), { message: REQUIRED_MESSAGE })
   }
   return schema
+}
+
+// Elements that are content without any text, such as an image or a rule
+const RICHTEXT_EMBED = /<(img|video|audio|iframe|embed|object|hr)\b/i
+
+// The admin editor posts its empty document (<p></p>, <p><br></p>) when cleared, never ''
+function isBlankRichtext (val: string): boolean {
+  if (RICHTEXT_EMBED.test(val)) return false
+  // Only asks whether any text is left; the stored value is the input, unchanged
+  const text = val.split(/<[^>]*>/).join('').split(/&nbsp;|&#160;|&#xa0;/i).join(' ')
+  return text.trim() === ''
+}
+
+function buildRichtextSchema (field: FieldConfig): ZodTypeAny {
+  const schema = buildTextSchema(field)
+  if (!field.required) return schema
+  return schema.refine((val) => typeof val !== 'string' || !isBlankRichtext(val), { message: REQUIRED_MESSAGE })
 }
 
 // Postgres INTEGER bounds
