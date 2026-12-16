@@ -14,8 +14,8 @@ function issueText (result: { success: boolean, error?: { issues: ReadonlyArray<
 
 describe('optional number fields', () => {
   const schemas = [
-    ['create', generateZodSchema([field.number({ name: 'price' })])],
-    ['update', generatePartialSchema([field.number({ name: 'price' })])]
+    ['create', generateZodSchema([field.number({ name: 'price', hasDecimals: true })])],
+    ['update', generatePartialSchema([field.number({ name: 'price', hasDecimals: true })])]
   ] as const
 
   for (const [label, schema] of schemas) {

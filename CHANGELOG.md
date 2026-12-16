@@ -156,6 +156,21 @@ are not meant to schedule. Publishing or unpublishing by hand (REST, admin, bulk
 sets `publish_at` to null, so a stale schedule can no longer publish a document again after it was
 unpublished.
 
+**@valencets/cms: blank values clear optional fields and fail required ones.** The admin form
+posts `''` for an empty input, and the generated Zod schemas used to read it loosely: an emptied
+optional number was saved as `0`, an emptied optional date, relation, media, email, URL, color or
+JSON field was dropped from the update so the old value stayed, and a required text, textarea or
+richtext field accepted `''` or spaces. Now, on optional number, date, select, relation, media,
+email, URL, color and JSON fields, `''`, spaces and `null` all validate to `null`, so an update
+clears the column; REST bodies get the same reading, and `null` is accepted where it used to be a
+400 (a number used to read `null` as `0`). A required text, textarea, richtext, number or date
+that is blank or only spaces is a 400 with `<field>: Required`, also on drafts and partial
+updates; text is stored as sent, spaces included. An explicit `0` is still `0`, an optional text
+emptied to `''` is still stored as `''`, and an empty password still keeps the current one. In
+the admin, an optional select now has a "None" choice, chosen when nothing is stored; before, the
+browser picked the first option and saving the form stored it. To keep a value when a client
+leaves a field empty, leave the key out of the body.
+
 ### Fixes and additions
 
 - cms: a localized number, boolean or date read with a locale keeps its type. `?locale=es&sort=rank`

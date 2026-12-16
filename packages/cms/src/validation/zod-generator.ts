@@ -26,6 +26,18 @@ const FIELD_SCHEMA_MAP: Record<string, (field: FieldConfig) => ZodTypeAny> = {
   blocks: buildBlocksSchema
 }
 
+const REQUIRED_MESSAGE = 'Required'
+
+function isBlankString (val: unknown): boolean {
+  return typeof val === 'string' && val.trim() === ''
+}
+
+// A form posts '' for an empty input. On an optional field that means "no value",
+// which is null, so an update clears the column instead of leaving it as it was.
+function blankToNull (val: unknown): unknown {
+  return isBlankString(val) ? null : val
+}
+
 function buildTextSchema (field: FieldConfig): ZodTypeAny {
   let schema = z.string()
   if ('minLength' in field && field.minLength !== undefined) {
@@ -34,6 +46,9 @@ function buildTextSchema (field: FieldConfig): ZodTypeAny {
   if ('maxLength' in field && field.maxLength !== undefined) {
     schema = schema.max(field.maxLength)
   }
+  if (field.required) {
+    return schema.refine((val) => !isBlankString(val), { message: REQUIRED_MESSAGE })
+  }
   return schema
 }
 
@@ -41,8 +56,16 @@ function buildTextSchema (field: FieldConfig): ZodTypeAny {
 const INTEGER_MIN = -2147483648
 const INTEGER_MAX = 2147483647
 
+// Not z.coerce.number(): it turns '' and null into 0, so clearing a number saved 0.
+function toNumberInput (val: unknown): unknown {
+  if (typeof val !== 'string') return val
+  return isBlankString(val) ? null : Number(val)
+}
+
 function buildNumberSchema (field: FieldConfig): ZodTypeAny {
-  let schema = z.coerce.number()
+  let schema = z.number({
+    error: (issue) => issue.input === null || issue.input === undefined ? REQUIRED_MESSAGE : undefined
+  })
   // Without hasDecimals the column is INTEGER: refuse a fraction here rather than in Postgres,
   // or, for a localized field stored as JSONB, never
   if (!('hasDecimals' in field && field.hasDecimals === true)) {
@@ -54,7 +77,7 @@ function buildNumberSchema (field: FieldConfig): ZodTypeAny {
   if ('max' in field && field.max !== undefined) {
     schema = schema.max(field.max)
   }
-  return schema
+  return z.preprocess(toNumberInput, field.required ? schema : schema.nullable())
 }
 
 function buildBooleanSchema (_field: FieldConfig): ZodTypeAny {
@@ -105,18 +128,12 @@ function isIsoDate (val: string): boolean {
   return isCalendarDay(Number(year), Number(month), Number(day)) && isClockTime(time)
 }
 
-function buildDateSchema (field: FieldConfig): ZodTypeAny {
+function buildDateSchema (_field: FieldConfig): ZodTypeAny {
   // postgres.js sends a date through new Date(), which cannot read an hour-only zone: spell it +05:00
-  const date = z.string()
+  return z.string()
+    .refine((val) => !isBlankString(val), { message: REQUIRED_MESSAGE, abort: true })
     .refine(isIsoDate, { message: 'Must be an ISO 8601 date' })
     .transform(val => val.replace(/(:\d{2}(?:\.\d+)?[+-]\d{2})$/, '$1:00'))
-  if (field.required) {
-    return date
-  }
-  return z.preprocess(
-    (val) => (typeof val === 'string' && val === '') ? undefined : val,
-    date.optional()
-  )
 }
 
 function buildSlugSchema (_field: FieldConfig): ZodTypeAny {
@@ -212,6 +229,9 @@ function buildBlocksSchema (field: FieldConfig): ZodTypeAny {
   return schema
 }
 
+// Optional fields with no meaningful empty string: '', spaces and null all store null.
+const CLEARS_TO_NULL: ReadonlySet<string> = new Set(['date', 'select', 'relation', 'media', 'email', 'url', 'color', 'json'])
+
 function buildObjectSchema (fields: readonly FieldConfig[], wrapLocalized?: boolean): ZodObject {
   const shape: Record<string, ZodTypeAny> = {}
 
@@ -223,7 +243,10 @@ function buildObjectSchema (fields: readonly FieldConfig[], wrapLocalized?: bool
       fieldSchema = z.record(z.string(), fieldSchema)
     }
     if (!f.required) {
-      if (f.type === 'relation' || f.type === 'media' || f.type === 'email' || f.type === 'url' || f.type === 'color' || f.type === 'json' || f.type === 'password') {
+      if (CLEARS_TO_NULL.has(f.type)) {
+        fieldSchema = z.preprocess(blankToNull, fieldSchema.nullable().optional())
+      } else if (f.type === 'password') {
+        // An empty password input means "keep the current one".
         fieldSchema = z.preprocess(
           (val) => (typeof val === 'string' && val === '') ? undefined : val,
           fieldSchema.optional()

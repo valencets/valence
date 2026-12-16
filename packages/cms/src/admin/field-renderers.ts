@@ -82,7 +82,10 @@ function renderSelect (f: FieldConfig, value: string): string {
       return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
     }).join('')
     : ''
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}">${options}</select></label>`
+  // Without an empty choice the browser picks the first option, so saving the form
+  // would quietly store it in an optional select that had no value.
+  const emptyOpt = f.required ? '' : `<option value=""${value === '' ? ' selected' : ''}>\u2014 None \u2014</option>`
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}">${emptyOpt}${options}</select></label>`
 }
 
 function renderDateInput (f: FieldConfig, value: string): string {
