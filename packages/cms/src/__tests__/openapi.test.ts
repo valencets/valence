@@ -383,7 +383,7 @@ describe('generateOpenApiSpec()', () => {
           type: 'object',
           properties: {
             label: { type: 'string' },
-            href: { type: 'string', format: 'uri' }
+            href: { type: 'string', format: 'uri', nullable: true }
           }
         }
       })
@@ -622,7 +622,7 @@ describe('generateOpenApiSpec()', () => {
 
     const pagesProps = spec.components.schemas.pages?.properties as Record<string, Record<string, unknown>>
     expect(pagesProps.heading).toEqual({ type: 'string' })
-    expect(pagesProps.order).toEqual({ type: 'number' })
+    expect(pagesProps.order).toEqual({ type: 'number', nullable: true })
   })
 
   it('produces valid JSON-serializable output', () => {
