@@ -21,6 +21,7 @@ import type { RelationContext } from './field-renderers.js'
 import { createLocalApi } from '../api/local-api.js'
 import { createGlobalRegistry } from '../schema/registry.js'
 import { hasLocalizedFields } from '../schema/field-utils.js'
+import { applyFieldDefaults } from '../schema/field-defaults.js'
 import { createSession, validateSession, destroySession, buildSessionCookie, buildExpiredSessionCookie, DEFAULT_SESSION_MAX_AGE } from '../auth/session.js'
 import { verifyPassword } from '../auth/password.js'
 import { parseCookie } from '../auth/cookie.js'
@@ -622,7 +623,8 @@ export function createAdminRoutes (
           return
         }
         const { publish_at: rawPublishAt, ...fields } = data
-        const hooked = await runBeforeValidate(col, fields)
+        // The form carries every field it shows; a default fills only one it left out
+        const hooked = await runBeforeValidate(col, applyFieldDefaults(col.fields, fields))
         if (hooked.isErr()) {
           const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${hooked.error.message}` }, undefined, localeConfig)

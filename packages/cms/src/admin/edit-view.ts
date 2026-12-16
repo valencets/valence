@@ -8,6 +8,7 @@ import { escapeHtml } from './escape.js'
 import { toFormValue } from './form-body.js'
 import { toPublishAtInputValue } from '../api/publish-at.js'
 import { flattenFields, hasLocalizedFields } from '../schema/field-utils.js'
+import { defaultFormValues } from '../schema/field-defaults.js'
 
 // JSONB columns (array, blocks, multiselect, group, json) come back as arrays and objects.
 type DocValue = string | number | boolean | Date | null | undefined | readonly unknown[] | { readonly [key: string]: unknown }
@@ -124,13 +125,15 @@ function resolveFieldValue (raw: string | number | boolean | Date | null | undef
 
 /** Renders the inner HTML of the form-fields container for a given set of form values.
  * Used both for initial page render and for the htmx partial re-render endpoint. */
-export function renderFormFieldsFragment (col: CollectionConfig, formData: Record<string, string> | null, relationContext?: RelationContext): string {
+export function renderFormFieldsFragment (col: CollectionConfig, formData: Record<string, string> | null, relationContext?: RelationContext, initial?: Record<string, string>): string {
   const hasConditions = col.fields.some(f => f.condition !== undefined)
+  // A new form (formData null) shows every field and starts each on its default
+  const values = formData ?? initial
   return col.fields.filter(f =>
     formData === null || f.condition === undefined || f.condition(formData)
   ).map(f => {
-    const value = formData?.[f.name] ?? ''
-    const inputHtml = renderFieldInput(f, value, relationContext, undefined, formData ?? undefined)
+    const value = values?.[f.name] ?? ''
+    const inputHtml = renderFieldInput(f, value, relationContext, undefined, values)
     return hasConditions ? `<div class="condition-trigger">${inputHtml}</div>` : inputHtml
   }).join('\n')
 }
@@ -249,6 +252,17 @@ function buildLocaleParts (col: CollectionConfig, doc: DocRow | null, localeConf
   }
 }
 
+function renderFieldContainer (col: CollectionConfig, formData: Record<string, string> | null, relationContext: RelationContext | undefined, hasConditionalFields: boolean): string {
+  // A new form starts on the field defaults; the ghost layout applies no conditions, so they can stand in for its data
+  const initial = formData === null ? defaultFormValues(col.fields) : undefined
+  const ghostLayout = detectGhostLayout(col)
+  if (ghostLayout) return renderGhostLayout(ghostLayout, formData ?? initial ?? null, relationContext)
+  const fieldInputs = renderFormFieldsFragment(col, formData, relationContext, initial)
+  return hasConditionalFields
+    ? `<div class="form-fields">\n    ${fieldInputs}\n    </div>`
+    : fieldInputs
+}
+
 function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToken: string, relationContext: RelationContext | undefined, nonce: string | undefined, localeConfig: EditViewLocaleConfig | undefined): EditViewParts {
   const isNew = doc === null
   const slug = escapeHtml(col.slug)
@@ -263,15 +277,7 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
     ? Object.fromEntries(flattenFields(col.fields).map(f => [f.name, resolveFieldValue(toFormValue(doc[f.name]), f.localized, localeConfig)]))
     : null
 
-  const ghostLayout = detectGhostLayout(col)
-  const fieldContainer = ghostLayout
-    ? renderGhostLayout(ghostLayout, formData, relationContext)
-    : (() => {
-        const fieldInputs = renderFormFieldsFragment(col, formData, relationContext)
-        return hasConditionalFields
-          ? `<div class="form-fields">\n    ${fieldInputs}\n    </div>`
-          : fieldInputs
-      })()
+  const fieldContainer = renderFieldContainer(col, formData, relationContext, hasConditionalFields)
 
   const csrfField = csrfToken ? `<input type="hidden" name="_csrf" value="${escapeHtml(csrfToken)}">` : ''
   const isVersioned = col.versions?.drafts === true

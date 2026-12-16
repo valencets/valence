@@ -12,6 +12,7 @@ import type { AccessArgs } from '../access/access-types.js'
 import { createQueryBuilder } from '../db/query-builder.js'
 import { CmsErrorCode, StatusCode } from '../schema/types.js'
 import { flattenFields } from '../schema/field-utils.js'
+import { applyFieldDefaults } from '../schema/field-defaults.js'
 import { isValidIdentifier } from '../db/sql-sanitize.js'
 import { safeQuery } from '../db/safe-query.js'
 import { runHooks } from '../hooks/hook-runner.js'
@@ -416,14 +417,15 @@ export function createLocalApi (
       const col = collections.get(args.collection)
       if (col.isErr()) return errAsync(col.error)
       const isVersioned = col.value.versions?.drafts === true
+      const given: DocumentData = applyFieldDefaults(col.value.fields, args.data)
 
       const data = isVersioned && args.draft
-        ? { ...args.data, _status: StatusCode.DRAFT }
+        ? { ...given, _status: StatusCode.DRAFT }
         : isVersioned
           // Published at once: a schedule has nothing left to do, and kept it
           // would republish the document after a later unpublish.
-          ? { ...args.data, _status: StatusCode.PUBLISHED, publish_at: null }
-          : args.data
+          ? { ...given, _status: StatusCode.PUBLISHED, publish_at: null }
+          : given
 
       const fields = col.value.fields
 

@@ -11,6 +11,7 @@ import type { PaginatedResult, WhereClause } from '../db/query-types.js'
 import type { DocumentRow } from '../db/query-builder.js'
 import type { CmsError } from '../schema/types.js'
 import { flattenFields } from '../schema/field-utils.js'
+import { applyFieldDefaults } from '../schema/field-defaults.js'
 import { isAuthEnabled, getAuthFields } from '../auth/auth-config.js'
 import { parseCookie } from '../auth/cookie.js'
 import { validateSession } from '../auth/session.js'
@@ -94,6 +95,13 @@ function splitPublishAt (parsed: DocumentData): SplitBody {
   }
   const { publish_at: publishAt, ...body } = parsed
   return { body, publishAt }
+}
+
+// Before validation, so a required field left out takes its default. A body that is not an
+// object (null, an array, a scalar) is left for the validator to refuse.
+function withFieldDefaults (col: CollectionConfig, body: unknown): unknown {
+  const isPlainObject = body !== null && typeof body === 'object' && !Array.isArray(body)
+  return isPlainObject ? applyFieldDefaults(col.fields, body as DocumentData) : body
 }
 
 function withPublishAt (data: DocumentData, publishAt: string | null | undefined): DocumentData {
@@ -362,7 +370,7 @@ export function createRestRoutes (
         const schedule = scheduleOrReject(isVersioned, isDraft ? 'draft' : 'publish', split.publishAt, res)
         if (!schedule.ok) return
         const schema = isDraft && safeDraftSchema !== undefined ? safeDraftSchema : safeZodSchema
-        const hooked = await runBeforeValidateOrReply(col, split.body, res)
+        const hooked = await runBeforeValidateOrReply(col, withFieldDefaults(col, split.body), res)
         if (hooked === null) return
         const validation = schema.safeParse(hooked)
         if (!validation.success) {

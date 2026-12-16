@@ -2,6 +2,7 @@ import type { CollectionRegistry } from '../schema/registry.js'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { FieldConfig } from '../schema/field-types.js'
 import { flattenFields } from '../schema/field-utils.js'
+import { fieldDefault } from '../schema/field-defaults.js'
 
 interface SchemaRef {
   readonly $ref: string
@@ -16,6 +17,7 @@ interface JsonSchemaProperty {
   readonly enum?: readonly string[]
   readonly additionalProperties?: boolean
   readonly nullable?: boolean
+  readonly default?: string | number | boolean
 }
 
 interface OpenApiSchema {
@@ -205,8 +207,10 @@ function buildInputSchema (config: CollectionConfig): OpenApiSchema {
   const required: string[] = []
 
   for (const f of flat) {
-    properties[f.name] = fieldToJsonSchema(f)
-    if (f.required === true) {
+    const fallback = fieldDefault(f)
+    properties[f.name] = fallback === undefined ? fieldToJsonSchema(f) : { ...fieldToJsonSchema(f), default: fallback }
+    // A create may leave out a field with a default: the server fills it
+    if (f.required === true && fallback === undefined) {
       required.push(f.name)
     }
   }
