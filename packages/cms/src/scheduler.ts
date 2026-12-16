@@ -3,10 +3,15 @@ import type { DbPool } from '@valencets/db'
 import type { CollectionRegistry } from './schema/registry.js'
 import { isValidIdentifier } from './db/sql-sanitize.js'
 
+// setInterval's largest delay. Node runs any larger delay every 1 ms, which would turn a long
+// interval into one UPDATE per drafts collection every millisecond.
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
 export interface SchedulerHandle {
   readonly stop: () => void
 }
 
+/** Publishes due drafts every `intervalMs` (at most 2^31-1 ms, about 24.8 days; larger values use that). */
 export function startPublishScheduler (
   pool: DbPool,
   collections: CollectionRegistry,
@@ -40,7 +45,7 @@ export function startPublishScheduler (
         return message
       })
     }
-  }, intervalMs)
+  }, Math.min(intervalMs, MAX_TIMER_DELAY_MS))
 
   return { stop: () => clearInterval(timer) }
 }
