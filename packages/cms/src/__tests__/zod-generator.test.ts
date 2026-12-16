@@ -111,6 +111,17 @@ describe('generateZodSchema()', () => {
     expect(schema.safeParse({ publishedAt: 123 }).success).toBe(false)
   })
 
+  it('refuses a date that is not on the calendar and accepts every ISO zone form Postgres reads', () => {
+    const schema = generateZodSchema([field.date({ name: 'at', required: true })])
+    const accepts = (at: string): boolean => schema.safeParse({ at }).success
+    for (const at of ['2024-02-29', '2027-01-31', '2027-12-31T23:59:59.999Z', '2027-01-31T10:00:00+05', '2027-01-31T10:00:00+05:30', '2027-01-31T10:00:00-0800', '2027-01-31 10:00']) {
+      expect(accepts(at), at).toBe(true)
+    }
+    for (const at of ['2024-02-30', '2023-02-29', '2027-04-31', '2027-13-01', '2027-00-10', '2027-01-00', '0000-01-01', '2027-01-31T24:00', '2027-01-31T10:60', '2027-01-31T10:00:61', '2027-01-31T10:00+16']) {
+      expect(accepts(at), at).toBe(false)
+    }
+  })
+
   it('validates slug fields as strings', () => {
     const fields: readonly FieldConfig[] = [
       field.slug({ name: 'slug', required: true })
