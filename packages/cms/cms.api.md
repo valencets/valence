@@ -605,8 +605,8 @@ export function getAuthConfig(overrides: Partial<AuthConfig>): AuthConfig;
 // @public (undocumented)
 export function getAuthFields(): readonly FieldConfig[];
 
-// @public (undocumented)
-export function getColumnConstraints(field: FieldConfig): string;
+// @public
+export function getColumnConstraints(field: FieldConfig, jsonb?: boolean): string;
 
 // @public (undocumented)
 export function getColumnType(field: FieldConfig): string;

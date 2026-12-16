@@ -4,7 +4,7 @@ import type { CollectionConfig } from '../schema/collection.js'
 import type { FieldConfig } from '../schema/field-types.js'
 import { CmsErrorCode } from '../schema/types.js'
 import type { CmsError } from '../schema/types.js'
-import { getColumnType, getColumnConstraints } from './column-map.js'
+import { getColumnType, getColumnConstraints, getSelectCheck } from './column-map.js'
 import { isValidIdentifier } from './sql-sanitize.js'
 import { getUploadConfig, injectMediaFields } from '../media/media-config.js'
 import { injectAuthFields } from '../auth/auth-config.js'
@@ -33,7 +33,7 @@ function buildColumnDef (f: FieldConfig, hasLocalization: boolean): Result<strin
   const idErr = checkIdentifier(f.name)
   if (idErr) return err(idErr)
   const colType = resolveColumnType(f, hasLocalization)
-  const constraints = getColumnConstraints(f)
+  const constraints = getColumnConstraints(f, colType === 'JSONB')
   const parts = [`"${f.name}" ${colType}`]
   if (constraints) parts.push(constraints)
   return ok(parts.join(' '))
@@ -302,8 +302,27 @@ function addedFieldStatements (collection: CollectionConfig, addedFields: readon
   return ok([...statements, ...indexResult.value])
 }
 
-function localizeStatement (slug: string, name: string, locale: string): string {
-  return `ALTER TABLE "${slug}" ALTER COLUMN "${name}" TYPE JSONB USING CASE WHEN "${name}" IS NULL THEN NULL ELSE jsonb_build_object('${locale}', "${name}") END;`
+// Any CHECK on the column alone compares it as text and would stop ALTER ... TYPE JSONB,
+// so a select's checks are dropped first (each one named in a NOTICE) and its option
+// check comes back in its JSONB form once every value sits under the default locale.
+function dropColumnChecksStatement (slug: string, name: string): string {
+  return [
+    'DO $$ DECLARE c record; BEGIN',
+    `  FOR c IN SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = '"${slug}"'::regclass AND contype = 'c'`,
+    `    AND conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = '"${slug}"'::regclass AND attname = '${name}')] LOOP`,
+    `    RAISE NOTICE 'dropping % on ${slug}.${name}: %', c.conname, c.def;`,
+    `    EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', '${slug}', c.conname);`,
+    '  END LOOP;',
+    'END $$;'
+  ].join('\n')
+}
+
+function localizeStatements (slug: string, f: FieldConfig, locale: string): string[] {
+  const name = f.name
+  const alter = `ALTER TABLE "${slug}" ALTER COLUMN "${name}" TYPE JSONB USING CASE WHEN "${name}" IS NULL THEN NULL ELSE jsonb_build_object('${locale}', "${name}") END;`
+  const check = getSelectCheck(f, true)
+  if (!check) return [alter]
+  return [dropColumnChecksStatement(slug, name), alter, `ALTER TABLE "${slug}" ADD ${check};`]
 }
 
 function tableNotes (slug: string, entries: readonly ColumnEntry[], columns: ReadonlyMap<string, string>): string[] {
@@ -335,7 +354,7 @@ function syncTable (collection: CollectionConfig, columns: ReadonlyMap<string, s
   const toLocalize = locale === undefined
     ? []
     : fields.filter(f => f.localized === true && columns.has(f.name) && columns.get(f.name)?.toLowerCase() !== 'jsonb')
-  const localized = toLocalize.map(f => localizeStatement(slug, f.name, locale ?? ''))
+  const localized = toLocalize.flatMap(f => localizeStatements(slug, f, locale ?? ''))
 
   const changed = new Set([...addedNames, ...toLocalize.map(f => f.name)])
   const searchTouched = changed.has('search_vector') || getSearchableFields(collection).some(f => changed.has(f.name))
