@@ -85,7 +85,7 @@ localization: {
 },
 ```
 
-Then run `npx valence migrate:generate localize` and `npm run migrate`. Each localized field becomes a JSONB column holding one value per locale (`{ "en": "Hello", "es": "Hola" }`); an existing text value is kept as the default locale's. The admin gets a locale selector and per-locale edit tabs, and the REST API reads and writes one locale with `?locale=es` on lists, single documents, `POST` and `PATCH`. Reads fall back to the default locale where a translation is missing. Locale codes are language tags such as `en` or `pt-BR`. A localized `select` keeps its option check: every locale's value must be one of the options or empty; converting an existing select column replaces every check on that column alone with that one, including a check you added by hand (`migrate:generate` prints a note saying so). If you changed a select's options before localizing it, rows that still hold a removed option make the migration fail on a check violation; it rolls back with no data lost, so fix those rows and run it again.
+Then run `npx valence migrate:generate localize` and `npm run migrate`. Each localized field becomes a JSONB column holding one value per locale (`{ "en": "Hello", "es": "Hola" }`); an existing text value is kept as the default locale's. The admin gets a locale selector and per-locale edit tabs, and the REST API reads and writes one locale with `?locale=es` on lists, single documents, `POST` and `PATCH`. Reads fall back to the default locale where a translation is missing; set `fallback: false` in the `localization` block to read `null` there instead (the admin list still shows the default locale's value so you can find untranslated rows). Locale codes are language tags such as `en` or `pt-BR`. A localized `select` keeps its option check: every locale's value must be one of the options or empty; converting an existing select column replaces every check on that column alone with that one, including a check you added by hand (`migrate:generate` prints a note saying so). If you changed a select's options before localizing it, rows that still hold a removed option make the migration fail on a check violation; it rolls back with no data lost, so fix those rows and run it again.
 
 ## Production
 
@@ -97,8 +97,6 @@ Then run `npx valence migrate:generate localize` and `npm run migrate`. Each loc
 `valence start` runs pending migrations on start, bundles `src/app/client.ts` if it exists, and listens on `PORT`.
 
 ## Known gaps
-
-- `localization.fallback` is accepted but not read: reads always fall back to the default locale.
 
 - `admin.pathPrefix` and `server.host` in `valence.config.ts` are accepted but ignored: the admin is always at `/admin` and the server listens on all interfaces (issue #396).
 - `graphql: true` is accepted but ignored: `valence dev` and `valence start` mount no `/graphql` route. `@valencets/graphql` can build one, but its resolvers do not apply collection `access` rules, so do not expose it publicly as is.

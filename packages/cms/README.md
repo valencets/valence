@@ -332,6 +332,8 @@ For a collection with localized fields the admin works in one locale at a time, 
 each value in that locale, falling back to the default locale; the edit form has locale tabs and
 saves only that locale's values, leaving the other translations alone. The Local API does the
 same with `locale` on `find`, `findByID`, `create` and `update`, and the REST API with `?locale=`.
+Outside the admin, `localization.fallback: false` turns the fallback off: a field with no value in
+the asked locale reads as `null`, and filters and sorts use that locale's own values only.
 
 In a valence app, put the same `localization` block in `valence.config.ts`; `valence dev` and
 `valence start` pass it to `buildCms`, and `valence migrate:generate` writes the JSONB columns.

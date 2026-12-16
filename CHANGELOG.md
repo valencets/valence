@@ -187,6 +187,13 @@ becomes `editor`); pass `null` to keep the old result.
 
 ### Fixes and additions
 
+- cms: `localization.fallback` (in `buildCms` or `valence.config.ts`) is read. It was accepted and ignored, so a read in a
+  locale with no translation always got the default locale's value. Left out or `true`, that is
+  still what happens. With `fallback: false`, the Local API (`find`, `findByID` with `locale`),
+  REST `?locale=` and GraphQL list `locale:` read `null` for that field, and a filter or sort on
+  it uses that locale's own value only. The admin keeps falling back so an untranslated row can
+  still be found in its list. `createLocalApi` and `createQueryBuilder` take an optional
+  `{ fallback }` after `defaultLocale`.
 - cms: a localized number, boolean or date read with a locale keeps its type. `?locale=es&sort=rank`
   ordered 10, 2, 9 in REST and the admin list, numbers came back as strings, and
   `?locale=es&featured=true` on a localized boolean answered 500 (`text = boolean`). The
