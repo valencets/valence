@@ -165,10 +165,19 @@ email, URL, color and JSON fields, `''`, spaces and `null` all validate to `null
 clears the column; REST bodies get the same reading, and `null` is accepted where it used to be a
 400 (a number used to read `null` as `0`). A required text, textarea, richtext, number or date
 that is blank or only spaces is a 400 with `<field>: Required`, also on drafts and partial
-updates; text is stored as sent, spaces included. An explicit `0` is still `0`, an optional text
+updates; for a required richtext, markup with no text and no image, video, iframe or rule (the
+`<p></p>` an emptied editor posts) is blank too. Text is stored as sent, spaces included.
+Autosave, which used to write the raw form when validation failed, now saves the fields that
+validate (an emptied optional number or date as `null`), leaves the others as stored, and lists
+them in its reply (`unsaved: ["title: Required"]`); the status reads "Saved at 3:04; not saved:
+title: Required". Before, a cleared required title with an empty optional number or date made
+every autosave fail with a 500. An explicit `0` is still `0`, an optional text
 emptied to `''` is still stored as `''`, and an empty password still keeps the current one. In
 the admin, an optional select now has a "None" choice, chosen when nothing is stored; before, the
-browser picked the first option and saving the form stored it. To keep a value when a client
+browser picked the first option and saving the form stored it. A stored select value that is no
+longer among the options stays selected as "(not an option)", so saving the form unchanged is
+refused with the field's name instead of quietly storing None or the first option. OpenAPI
+marks the optional fields above (number included) `nullable`. To keep a value when a client
 leaves a field empty, leave the key out of the body.
 
 **@valencets/cms: a field's `defaultValue` is now applied on create.** It was declared and
@@ -343,6 +352,8 @@ becomes `editor`); pass `null` to keep the old result.
 
 ### Known gaps
 
+- cms: blank values are checked by REST and the admin only. The Local API and GraphQL mutations
+  run no field validation; a Local API create stores `''` in a required text.
 - cms: `defaultValue` is applied by the application, not the database: the generated DDL has no
   `DEFAULT`, so rows inserted with raw SQL, and existing rows when a column is added, get `NULL`.
   Defaults inside group, array and blocks fields are not filled.
