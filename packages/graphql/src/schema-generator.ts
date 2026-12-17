@@ -353,7 +353,8 @@ function buildMutationFields (
       {
         type: objectType,
         args: {
-          data: { type: new GraphQLNonNull(inputType) }
+          data: { type: new GraphQLNonNull(inputType) },
+          locale: { type: GraphQLString }
         }
       },
       collectionMutations?.[`create${typeName}`]
@@ -364,7 +365,8 @@ function buildMutationFields (
         type: objectType,
         args: {
           id: { type: new GraphQLNonNull(GraphQLString) },
-          data: { type: new GraphQLNonNull(inputType) }
+          data: { type: new GraphQLNonNull(inputType) },
+          locale: { type: GraphQLString }
         }
       },
       collectionMutations?.[`update${typeName}`]

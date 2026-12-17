@@ -40,11 +40,13 @@ export interface CollectionResolverOptions {
 
 interface CreateArgs {
   readonly data: Record<string, string | number | boolean | null>
+  readonly locale?: string | null | undefined
 }
 
 interface UpdateArgs {
   readonly id: string
   readonly data: Record<string, string | number | boolean | null>
+  readonly locale?: string | null | undefined
 }
 
 interface DeleteArgs {
@@ -137,29 +139,52 @@ function buildCountResolver (
   }
 }
 
+// The write returns the stored row, where a localized field is the whole `{ en, es }` object
+// a String cannot carry: answer with the document read back in the locale written.
+async function readBackIn (
+  api: LocalApi,
+  slug: string,
+  doc: DocumentRow,
+  locale: string | undefined,
+  localization: LocalizationConfig | undefined
+): Promise<DocumentRow> {
+  if (localization === undefined || locale === undefined) return doc
+  const read = await api.findByID({ collection: slug, id: String(doc.id), locale, includeDrafts: true })
+  return read.match(
+    (found) => found ?? doc,
+    (error) => { throw new GraphQLError(error.message) }
+  )
+}
+
 function buildCreateResolver (
   api: LocalApi,
-  slug: string
+  slug: string,
+  localization: LocalizationConfig | undefined
 ): GraphQLFieldResolver<unknown, unknown> {
   return async (_source, args: CreateArgs) => {
-    const result = await api.create({ collection: slug, data: args.data })
-    return result.match(
-      (doc) => doc,
+    const locale = resolveLocale(args.locale, localization)
+    const result = await api.create({ collection: slug, data: args.data, locale })
+    const doc = result.match(
+      (written) => written,
       (error) => { throw new GraphQLError(error.message) }
     )
+    return readBackIn(api, slug, doc, locale, localization)
   }
 }
 
 function buildUpdateResolver (
   api: LocalApi,
-  slug: string
+  slug: string,
+  localization: LocalizationConfig | undefined
 ): GraphQLFieldResolver<unknown, unknown> {
   return async (_source, args: UpdateArgs) => {
-    const result = await api.update({ collection: slug, id: args.id, data: args.data })
-    return result.match(
-      (doc) => doc,
+    const locale = resolveLocale(args.locale, localization)
+    const result = await api.update({ collection: slug, id: args.id, data: args.data, locale })
+    const doc = result.match(
+      (written) => written,
       (error) => { throw new GraphQLError(error.message) }
     )
+    return readBackIn(api, slug, doc, locale, localization)
   }
 }
 
@@ -195,8 +220,8 @@ export function buildCollectionResolvers (
         [`${slug}Count`]: buildCountResolver(api, slug)
       },
       mutations: {
-        [`create${typeName}`]: buildCreateResolver(api, slug),
-        [`update${typeName}`]: buildUpdateResolver(api, slug),
+        [`create${typeName}`]: buildCreateResolver(api, slug, options.localization),
+        [`update${typeName}`]: buildUpdateResolver(api, slug, options.localization),
         [`delete${typeName}`]: buildDeleteResolver(api, slug)
       }
     }
