@@ -7,6 +7,9 @@ import type { IncomingMessage } from 'node:http'
 import type { LocalApi, DocumentRow } from '@valencets/cms'
 import type { CollectionConfig, LocalizationConfig } from '@valencets/cms'
 import type { PaginatedResult } from '@valencets/cms'
+import { flattenFields } from '@valencets/cms'
+import type { CmsError } from '@valencets/cms'
+import { fromThrowable } from '@valencets/resultkit'
 import { singularize, capitalize } from './schema-generator.js'
 
 export interface GraphQLContext {
@@ -38,19 +41,52 @@ export interface CollectionResolverOptions {
   readonly localization?: LocalizationConfig | undefined
 }
 
+type WriteData = Parameters<LocalApi['create']>[0]['data']
+
 interface CreateArgs {
-  readonly data: Record<string, string | number | boolean | null>
+  readonly data: WriteData
   readonly locale?: string | null | undefined
 }
 
 interface UpdateArgs {
   readonly id: string
-  readonly data: Record<string, string | number | boolean | null>
+  readonly data: WriteData
   readonly locale?: string | null | undefined
 }
 
 interface DeleteArgs {
   readonly id: string
+}
+
+// The Local API's code (INVALID_INPUT, NOT_FOUND, ...) goes out as extensions.code, so a client
+// can tell a refused input from a server fault the way REST's 400 and 500 do
+function cmsGraphQLError (error: CmsError): GraphQLError {
+  return new GraphQLError(error.message, { extensions: { code: error.code } })
+}
+
+// GraphQL takes a group, array or blocks field as a String; the Local API wants the value
+const JSON_TEXT_TYPES: ReadonlySet<string> = new Set(['group', 'array', 'blocks'])
+
+const parseJsonText = fromThrowable(JSON.parse, () => undefined)
+
+function jsonTextFields (collection: CollectionConfig): readonly string[] {
+  return flattenFields(collection.fields).filter(f => JSON_TEXT_TYPES.has(f.type)).map(f => f.name)
+}
+
+function decodeJsonText (data: WriteData, names: readonly string[]): WriteData {
+  const decoded: { [key: string]: unknown } = { ...data }
+  const bad: string[] = []
+  for (const name of names) {
+    const value = data[name]
+    if (typeof value !== 'string') continue
+    const parsed = parseJsonText(value)
+    if (parsed.isErr()) bad.push(`${name}: Invalid JSON`)
+    else decoded[name] = parsed.value
+  }
+  if (bad.length > 0) {
+    throw new GraphQLError(`Validation failed: ${bad.join('; ')}`, { extensions: { code: 'INVALID_INPUT' } })
+  }
+  return decoded as WriteData
 }
 
 function buildOrderBy (
@@ -106,7 +142,7 @@ function buildListResolver (
     const result = await api.find(findArgs)
     return result.match(
       (data) => extractDocs(data),
-      (error) => { throw new GraphQLError(error.message) }
+      (error) => { throw cmsGraphQLError(error) }
     )
   }
 }
@@ -121,7 +157,7 @@ function buildSingleResolver (
     const result = await api.findByID({ collection: slug, id: args.id, locale })
     return result.match(
       (doc) => doc,
-      (error) => { throw new GraphQLError(error.message) }
+      (error) => { throw cmsGraphQLError(error) }
     )
   }
 }
@@ -134,7 +170,7 @@ function buildCountResolver (
     const result = await api.count({ collection: slug })
     return result.match(
       (count) => count,
-      (error) => { throw new GraphQLError(error.message) }
+      (error) => { throw cmsGraphQLError(error) }
     )
   }
 }
@@ -152,21 +188,23 @@ async function readBackIn (
   const read = await api.findByID({ collection: slug, id: String(doc.id), locale, includeDrafts: true })
   return read.match(
     (found) => found ?? doc,
-    (error) => { throw new GraphQLError(error.message) }
+    (error) => { throw cmsGraphQLError(error) }
   )
 }
 
 function buildCreateResolver (
   api: LocalApi,
-  slug: string,
+  collection: CollectionConfig,
   localization: LocalizationConfig | undefined
 ): GraphQLFieldResolver<unknown, unknown> {
+  const slug = collection.slug
+  const jsonNames = jsonTextFields(collection)
   return async (_source, args: CreateArgs) => {
     const locale = resolveLocale(args.locale, localization)
-    const result = await api.create({ collection: slug, data: args.data, locale })
+    const result = await api.create({ collection: slug, data: decodeJsonText(args.data, jsonNames), locale })
     const doc = result.match(
       (written) => written,
-      (error) => { throw new GraphQLError(error.message) }
+      (error) => { throw cmsGraphQLError(error) }
     )
     return readBackIn(api, slug, doc, locale, localization)
   }
@@ -174,15 +212,17 @@ function buildCreateResolver (
 
 function buildUpdateResolver (
   api: LocalApi,
-  slug: string,
+  collection: CollectionConfig,
   localization: LocalizationConfig | undefined
 ): GraphQLFieldResolver<unknown, unknown> {
+  const slug = collection.slug
+  const jsonNames = jsonTextFields(collection)
   return async (_source, args: UpdateArgs) => {
     const locale = resolveLocale(args.locale, localization)
-    const result = await api.update({ collection: slug, id: args.id, data: args.data, locale })
+    const result = await api.update({ collection: slug, id: args.id, data: decodeJsonText(args.data, jsonNames), locale })
     const doc = result.match(
       (written) => written,
-      (error) => { throw new GraphQLError(error.message) }
+      (error) => { throw cmsGraphQLError(error) }
     )
     return readBackIn(api, slug, doc, locale, localization)
   }
@@ -196,7 +236,7 @@ function buildDeleteResolver (
     const result = await api.delete({ collection: slug, id: args.id })
     return result.match(
       (doc) => doc,
-      (error) => { throw new GraphQLError(error.message) }
+      (error) => { throw cmsGraphQLError(error) }
     )
   }
 }
@@ -220,8 +260,8 @@ export function buildCollectionResolvers (
         [`${slug}Count`]: buildCountResolver(api, slug)
       },
       mutations: {
-        [`create${typeName}`]: buildCreateResolver(api, slug, options.localization),
-        [`update${typeName}`]: buildUpdateResolver(api, slug, options.localization),
+        [`create${typeName}`]: buildCreateResolver(api, collection, options.localization),
+        [`update${typeName}`]: buildUpdateResolver(api, collection, options.localization),
         [`delete${typeName}`]: buildDeleteResolver(api, slug)
       }
     }

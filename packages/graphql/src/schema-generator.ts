@@ -198,16 +198,18 @@ function resolveInputType (field: FieldConfig, scope: TypeScope): GraphQLInputTy
   return resolveOutputType(field, scope) as GraphQLInputType
 }
 
+/** `partial`: every field optional, for an update that sends only what it changes. */
 function buildInputFields (
   fields: readonly FieldConfig[],
-  scope: TypeScope
+  scope: TypeScope,
+  partial = false
 ): GraphQLInputFieldConfigMap {
   const result: GraphQLInputFieldConfigMap = {}
   for (const field of fields) {
     const inputType = resolveInputType(field, scope)
     // The Local API fills a left-out field from its default (never a password's)
     const hasDefault = field.defaultValue !== undefined && field.defaultValue !== null && field.type !== 'password'
-    const wrapped = field.required === true && !hasDefault
+    const wrapped = field.required === true && !hasDefault && !partial
       ? new GraphQLNonNull(inputType)
       : inputType
     result[field.name] = { type: wrapped }
@@ -220,6 +222,7 @@ function buildInputFields (
 interface CollectionTypes {
   readonly objectType: GraphQLObjectType
   readonly inputType: GraphQLInputObjectType
+  readonly updateInputType: GraphQLInputObjectType
   readonly config: CollectionConfig
 }
 
@@ -273,7 +276,13 @@ function buildCollectionTypes (
       fields: () => buildInputFields(flattenFields(config.fields), scope)
     })
 
-    typeMap.set(config.slug, { objectType, inputType, config })
+    // The Local API checks only the fields an update sends, so none is required here
+    const updateInputType = new GraphQLInputObjectType({
+      name: `${typeName}UpdateInput`,
+      fields: () => buildInputFields(flattenFields(config.fields), scope, true)
+    })
+
+    typeMap.set(config.slug, { objectType, inputType, updateInputType, config })
   }
 
   return typeMap
@@ -344,7 +353,7 @@ function buildMutationFields (
 ): GraphQLFieldConfigMap<unknown, unknown> {
   const fields: GraphQLFieldConfigMap<unknown, unknown> = {}
 
-  for (const [slug, { objectType, inputType }] of typeMap) {
+  for (const [slug, { objectType, inputType, updateInputType }] of typeMap) {
     const singular = singularize(slug)
     const typeName = capitalize(singular)
     const collectionMutations = resolverMap?.[slug]
@@ -365,7 +374,7 @@ function buildMutationFields (
         type: objectType,
         args: {
           id: { type: new GraphQLNonNull(GraphQLString) },
-          data: { type: new GraphQLNonNull(inputType) },
+          data: { type: new GraphQLNonNull(updateInputType) },
           locale: { type: GraphQLString }
         }
       },
