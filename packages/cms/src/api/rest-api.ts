@@ -6,7 +6,7 @@ import { createLocalApi } from './local-api.js'
 import { sendApiJson, sendErrorJson, sendBodyErrorJson, safeReadBody, safeJsonParse } from './http-utils.js'
 import type { DocumentData } from '../db/query-builder.js'
 import { generateZodSchema, generatePartialSchema, generateDraftSchema } from '../validation/zod-generator.js'
-import { utcDateFilters } from '../validation/date-text.js'
+import { findBadDateFilter, utcDateFilters } from '../validation/date-text.js'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { PaginatedResult, WhereClause } from '../db/query-types.js'
 import type { DocumentRow } from '../db/query-builder.js'
@@ -173,6 +173,11 @@ function parseQueryParams (
       return { ok: false, message: `Invalid filter field: ${key}` }
     }
     where[key] = value
+  }
+  // postgres.js would throw on it in new Date() and the client would get a 500
+  const badDate = findBadDateFilter(col.fields, where)
+  if (badDate !== null) {
+    return { ok: false, message: `Invalid filter value for ${badDate}: must be an ISO 8601 date` }
   }
 
   return {
