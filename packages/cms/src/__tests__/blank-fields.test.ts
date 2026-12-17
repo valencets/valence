@@ -152,4 +152,12 @@ describe('admin select input', () => {
     expect(html).toContain('<option value="old&lt;x&gt;" selected>old&lt;x&gt; (not an option)</option>')
     expect(html).not.toContain('<option value="" selected>')
   })
+
+  // Same for a multiselect: a stored value no longer among the options was not rendered, so
+  // saving the form dropped it without a word
+  it('keeps stored multiselect values that are no longer options selected', () => {
+    const html = renderFieldInput(field.multiselect({ name: 'tags', options }), JSON.stringify(['b', 'old<x>']))
+    expect(html).toContain('<option value="b" selected>')
+    expect(html).toContain('<option value="old&lt;x&gt;" selected>old&lt;x&gt; (not an option)</option>')
+  })
 })
