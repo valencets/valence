@@ -175,20 +175,41 @@ function buildCountResolver (
   }
 }
 
+function localizedFieldNames (collection: CollectionConfig): readonly string[] {
+  return flattenFields(collection.fields).filter(f => f.localized === true).map(f => f.name)
+}
+
+function isLocaleMap (value: unknown): value is { readonly [key: string]: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date)
+}
+
+// Each localized field's `{ en, es }` object narrowed to the one locale written
+function inLocale (doc: DocumentRow, names: readonly string[], locale: string): DocumentRow {
+  const picked: { [key: string]: unknown } = { ...doc }
+  for (const name of names) {
+    const value: unknown = doc[name]
+    if (isLocaleMap(value)) picked[name] = value[locale] ?? null
+  }
+  return picked as DocumentRow
+}
+
 // The write returns the stored row, where a localized field is the whole `{ en, es }` object
-// a String cannot carry: answer with the document read back in the locale written.
+// a String cannot carry: answer with the document read back in the locale written. The write
+// has committed by then, so a failed or empty read answers from the written row instead of
+// reporting an error for a write that landed.
 async function readBackIn (
   api: LocalApi,
-  slug: string,
+  collection: CollectionConfig,
   doc: DocumentRow,
   locale: string | undefined,
   localization: LocalizationConfig | undefined
 ): Promise<DocumentRow> {
   if (localization === undefined || locale === undefined) return doc
-  const read = await api.findByID({ collection: slug, id: String(doc.id), locale, includeDrafts: true })
+  const read = await api.findByID({ collection: collection.slug, id: String(doc.id), locale, includeDrafts: true })
+  const fromWrite = (): DocumentRow => inLocale(doc, localizedFieldNames(collection), locale)
   return read.match(
-    (found) => found ?? doc,
-    (error) => { throw cmsGraphQLError(error) }
+    (found) => found ?? fromWrite(),
+    () => fromWrite()
   )
 }
 
@@ -206,7 +227,7 @@ function buildCreateResolver (
       (written) => written,
       (error) => { throw cmsGraphQLError(error) }
     )
-    return readBackIn(api, slug, doc, locale, localization)
+    return readBackIn(api, collection, doc, locale, localization)
   }
 }
 
@@ -224,7 +245,7 @@ function buildUpdateResolver (
       (written) => written,
       (error) => { throw cmsGraphQLError(error) }
     )
-    return readBackIn(api, slug, doc, locale, localization)
+    return readBackIn(api, collection, doc, locale, localization)
   }
 }
 
