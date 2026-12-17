@@ -282,6 +282,15 @@ describe('nestedDocsPlugin', () => {
       expect(order).toEqual(['lock', 'user hook'])
     })
 
+    it('drops a trail the caller sends before the write, so the stored trail stays the plugin\'s own', async () => {
+      const config = makeConfig([{ slug: 'pages', timestamps: true, fields: [{ type: 'text', name: 'title' }] }])
+      const pages = nestedDocsPlugin({ collections: ['pages'], breadcrumbField: 'trail' })(config).collections[0]
+      const before = pages?.hooks?.beforeChange?.[0]
+      const db = fakeDb([])
+      const out = await before?.({ data: { title: 'A', parent: 'p', trail: [{ id: 'x', label: 'X' }] }, collection: 'pages', db })
+      expect(out).toEqual({ title: 'A', parent: 'p' })
+    })
+
     it('labels a localized title in the default locale when it has one', async () => {
       const db = fakeDb([
         { id: 'a', title: { en: 'Home', es: 'Inicio' }, parent: null },
