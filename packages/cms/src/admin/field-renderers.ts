@@ -241,7 +241,12 @@ function renderMultiselect (f: FieldConfig, value: string): string {
       return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
     }).join('')
     : ''
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input type="hidden" name="${escapeHtml(f.name)}" value=""><select class="form-select" name="${escapeHtml(f.name)}" multiple>${options}</select></label>`
+  // As in a select: a stored value no longer among the options stays selected, so a save is
+  // refused with the field's name instead of quietly dropping it
+  const known = new Set('options' in f ? f.options.map(o => o.value) : [])
+  const stale = selected.filter(v => known.size > 0 && !known.has(v))
+    .map(v => `<option value="${escapeHtml(v)}" selected>${escapeHtml(v)} (not an option)</option>`).join('')
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input type="hidden" name="${escapeHtml(f.name)}" value=""><select class="form-select" name="${escapeHtml(f.name)}" multiple>${stale}${options}</select></label>`
 }
 
 const ARRAY_INDEX_PLACEHOLDER = '__index__'
