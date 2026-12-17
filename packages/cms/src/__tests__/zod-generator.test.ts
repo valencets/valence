@@ -218,6 +218,19 @@ describe('generateZodSchema()', () => {
   })
 })
 
+// null on an optional boolean means "no value", as on the other optional fields
+describe('optional boolean: null is no value', () => {
+  it('accepts null on an optional boolean and keeps it null', () => {
+    const result = generateZodSchema([field.boolean({ name: 'featured', defaultValue: true })]).safeParse({ featured: null })
+    expect(result.success).toBe(true)
+    expect(result.data).toEqual({ featured: null })
+  })
+
+  it('still refuses null on a required boolean', () => {
+    expect(generateZodSchema([field.boolean({ name: 'featured', required: true })]).safeParse({ featured: null }).success).toBe(false)
+  })
+})
+
 // A cleared editor posts its empty document, never ''
 describe('required richtext: an empty editor document is blank', () => {
   const schema = generateZodSchema([field.richtext({ name: 'body', required: true })])

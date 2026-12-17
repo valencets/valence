@@ -202,7 +202,7 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.active).toEqual({ type: 'boolean' })
+      expect(props.active).toEqual({ type: 'boolean', nullable: true })
     })
 
     it('maps date fields to string with date-time format', () => {

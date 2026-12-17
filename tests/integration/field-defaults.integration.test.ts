@@ -189,6 +189,13 @@ describe('REST create', () => {
     expect(row.role).toBe('editor')
   })
 
+  it('keeps null on an optional boolean that has a default', async () => {
+    const res = await postJson('/api/members', { name: 'Ann', active: null })
+
+    expect(res.status).toBe(201)
+    expect((await onlyMember()).active).toBeNull()
+  })
+
   it('still refuses a blank required field that has a default', async () => {
     const res = await postJson('/api/members', { name: 'Ann', role: '' })
 
