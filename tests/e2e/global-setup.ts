@@ -199,7 +199,8 @@ const appointmentsCollection = collection({
   admin: { hidden: true },
   fields: [
     field.text({ name: 'title', required: true }),
-    field.date({ name: 'startsAt' })
+    field.date({ name: 'startsAt' }),
+    field.array({ name: 'stops', fields: [field.text({ name: 'label' }), field.date({ name: 'at' })] })
   ]
 })
 
@@ -288,6 +289,8 @@ async function globalSetup (): Promise<() => Promise<void>> {
 
   await pool.sql.unsafe(generateCreateTableSql(appointmentsCollection))
   await pool.sql.unsafe('INSERT INTO "appointments" ("title", "startsAt") VALUES ($1, $2::text::timestamptz)', ['Dentist at half three', '2026-12-01T03:30:00Z'])
+  await pool.sql.unsafe('INSERT INTO "appointments" ("title", "startsAt") VALUES ($1, $2::text::timestamptz)', ['Physio at quarter past', '2026-12-03T09:15:30.250Z'])
+  await pool.sql.unsafe('INSERT INTO "appointments" ("title", "stops") VALUES ($1, $2::text::jsonb)', ['Coach trip', JSON.stringify([{ label: 'Harbour', at: '2026-12-01T10:30:00.000Z' }])])
 
   // Start the CMS server
   app = createTestApp({
