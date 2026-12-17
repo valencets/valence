@@ -92,16 +92,36 @@ interface Rewrite {
   readonly seen: Set<string>
 }
 
+function isCrumb (entry: unknown): entry is BreadcrumbEntry {
+  if (entry === null || typeof entry !== 'object') return false
+  const { id, label } = entry as { readonly id?: unknown, readonly label?: unknown }
+  return typeof id === 'string' && typeof label === 'string'
+}
+
+/**
+ * Whether a stored trail is one this hook wrote for the page: a list of crumbs that ends with the
+ * same path from the saved page down to it as the new trail (a move or rename leaves that path's
+ * ids alone). Rows saved before the hook owned the trail may hold any caller's list.
+ */
+function isOwnTrail (before: unknown, trail: readonly BreadcrumbEntry[], rootId: string): before is readonly BreadcrumbEntry[] {
+  if (!Array.isArray(before) || !before.every(isCrumb)) return false
+  const path = trail.slice(trail.findIndex(c => c.id === rootId))
+  if (before.length < path.length) return false
+  const tail = before.slice(before.length - path.length)
+  return tail.every((c, i) => c.id === path[i]?.id)
+}
+
 /**
  * Whether a page below may not take its new trail: more ancestors than a save accepts, and longer
  * than the trail it has stored. Judged from that page's own stored row, which only this hook
- * writes, not from the saved page's data, which the caller sends. A rename keeps every length, so
- * a tree already past the limit (from before this check) still takes it.
+ * writes, not from the saved page's data, which the caller sends; a stored trail that is not the
+ * hook's own counts for nothing. A rename keeps every length, so a tree already past the limit
+ * (from before this check) still takes it.
  */
-function deepensPastLimit (child: Row, trail: readonly BreadcrumbEntry[], names: FieldNames): boolean {
+function deepensPastLimit (child: Row, trail: readonly BreadcrumbEntry[], names: FieldNames, rootId: string): boolean {
   if (trail.length <= MAX_DEPTH + 1) return false
   const before = child[names.breadcrumbs]
-  return !Array.isArray(before) || trail.length > before.length
+  return !isOwnTrail(before, trail, rootId) || trail.length > before.length
 }
 
 /**
@@ -117,7 +137,7 @@ async function rewriteDescendants (run: Rewrite, parentId: string, parentTrail: 
     if (seen.has(child.id)) return loopError(slug, child.id)
     if (seen.size > MAX_DESCENDANTS) return tooManyError(slug, run.rootId)
     const trail = [...parentTrail, { id: child.id, label: labelOf(child, names) }]
-    if (deepensPastLimit(child, trail, names)) return tooDeepBelowError(slug, run.rootId, child.id)
+    if (deepensPastLimit(child, trail, names, run.rootId)) return tooDeepBelowError(slug, run.rootId, child.id)
     seen.add(child.id)
     const written = await db.update(slug, child.id, { [names.breadcrumbs]: trail })
     if (written.isErr()) return { ok: false, message: written.error.message }
