@@ -63,7 +63,8 @@ describe('local API locale support', () => {
     expect(params).toContain('hello')
   })
 
-  it('create without locale does not wrap any fields', async () => {
+  it('create without locale wraps localized fields in the default locale', async () => {
+    // A bare value in the JSONB column read null in every locale
     const { pool, api } = setupLocalizedApi()
     await api.create({
       collection: 'posts',
@@ -71,7 +72,28 @@ describe('local API locale support', () => {
     })
     const calls = (pool.sql as ReturnType<typeof import('vitest').vi.fn> & { unsafe: ReturnType<typeof import('vitest').vi.fn> }).unsafe.mock.calls
     const params = calls[0]?.[1] ?? []
-    expect(params).toContain('Hello')
+    expect(params).toContainEqual({ en: 'Hello' })
+    expect(params).toContain('hello')
+  })
+
+  it('create without locale keeps a value given per configured locale as it is', async () => {
+    const pool = makeMockPool([{ id: '1' }])
+    const collections = createCollectionRegistry()
+    collections.register(collection({ slug: 'posts', fields: [field.text({ name: 'title', localized: true })] }))
+    const api = createLocalApi(pool, collections, createGlobalRegistry(), 'en', { locales: ['en', 'es'] })
+    await api.create({ collection: 'posts', data: { title: { en: 'Hello', es: 'Hola' } } })
+    const unsafe = (pool.sql as ReturnType<typeof vi.fn> & { unsafe: ReturnType<typeof vi.fn> }).unsafe
+    expect(unsafe.mock.calls[0]?.[1]).toContainEqual({ en: 'Hello', es: 'Hola' })
+  })
+
+  it('create without a default locale (no localization) wraps nothing', async () => {
+    const pool = makeMockPool([{ id: '1' }])
+    const collections = createCollectionRegistry()
+    collections.register(collection({ slug: 'posts', fields: [field.text({ name: 'title', localized: true })] }))
+    const api = createLocalApi(pool, collections, createGlobalRegistry())
+    await api.create({ collection: 'posts', data: { title: 'Hello' } })
+    const unsafe = (pool.sql as ReturnType<typeof vi.fn> & { unsafe: ReturnType<typeof vi.fn> }).unsafe
+    expect(unsafe.mock.calls[0]?.[1]).toContain('Hello')
   })
 
   it('update with locale uses JSONB merge (does not overwrite other locales)', async () => {
@@ -97,7 +119,7 @@ describe('local API locale support', () => {
     expect(hasJsonWrapped).toBe(false)
   })
 
-  it('update without locale does not use JSONB merge', async () => {
+  it('update without locale merges localized fields into the default locale', async () => {
     const { pool, api } = setupLocalizedApi()
     await api.update({
       collection: 'posts',
@@ -107,8 +129,31 @@ describe('local API locale support', () => {
     const calls = (pool.sql as ReturnType<typeof import('vitest').vi.fn> & { unsafe: ReturnType<typeof import('vitest').vi.fn> }).unsafe.mock.calls
     const lastCall = calls[calls.length - 1]
     const sql: string = lastCall?.[0] ?? ''
-    // Without locale, should use the normal query builder (no jsonb_build_object)
-    expect(sql).not.toContain('jsonb_build_object')
+    expect(sql).toContain("jsonb_build_object('en'")
+    expect(lastCall?.[1]).toContain('Updated')
+  })
+
+  it('update without locale merges a value given per configured locale into the stored ones', async () => {
+    const pool = makeMockPool([{ id: '1' }])
+    const collections = createCollectionRegistry()
+    collections.register(collection({ slug: 'posts', fields: [field.text({ name: 'title', localized: true })] }))
+    const api = createLocalApi(pool, collections, createGlobalRegistry(), 'en', { locales: ['en', 'es'] })
+    await api.update({ collection: 'posts', id: '1', data: { title: { es: 'Hola' } } })
+    const unsafe = (pool.sql as ReturnType<typeof vi.fn> & { unsafe: ReturnType<typeof vi.fn> }).unsafe
+    const update = unsafe.mock.calls.find((c: unknown[]) => String(c[0]).startsWith('UPDATE'))
+    expect(String(update?.[0])).toContain('"title" = COALESCE("title", \'{}\'::jsonb) || $1::text::jsonb')
+    expect(update?.[1]).toContain('{"es":"Hola"}')
+  })
+
+  it('update without a default locale (no localization) sets the column as given', async () => {
+    const pool = makeMockPool([{ id: '1' }])
+    const collections = createCollectionRegistry()
+    collections.register(collection({ slug: 'posts', fields: [field.text({ name: 'title', localized: true })] }))
+    const api = createLocalApi(pool, collections, createGlobalRegistry())
+    await api.update({ collection: 'posts', id: '1', data: { title: 'Hello' } })
+    const unsafe = (pool.sql as ReturnType<typeof vi.fn> & { unsafe: ReturnType<typeof vi.fn> }).unsafe
+    const update = unsafe.mock.calls.find((c: unknown[]) => String(c[0]).startsWith('UPDATE'))
+    expect(String(update?.[0])).not.toContain('jsonb')
   })
 
   it('update with locale passes non-localized fields as plain SET', async () => {
