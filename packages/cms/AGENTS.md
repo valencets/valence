@@ -62,6 +62,11 @@ src/
 - **Defaults and field access:** `applyFieldDefaults` (`schema/field-defaults.ts`) fills a create before
   hooks; the Local API write filter then swaps a value whose `access.create` refuses the caller for the
   field's default, so a field a create may not set starts on its default, not `NULL`.
+- **Localized writes:** a localized column is JSONB keyed by locale. In `api/local-api.ts` a create
+  or update always writes one locale: `args.locale`, else `defaultLocale` (`wrapLocalizedFields` on
+  create, `mergeLocalizedUpdate` on update, which also checks names with `getValidFieldNames`). Never
+  store a bare value: every localized read is `col->>'<locale>'`, so it reads `null` everywhere. With no
+  locale, a value keyed only by configured codes (`options.locales`) is kept whole or merged.
 - A stored select or multiselect value that is no longer an option is rendered selected as
   "(not an option)" (`admin/field-renderers.ts`), so saving the form unchanged is refused with the field's name.
 

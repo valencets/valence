@@ -15,6 +15,9 @@ Enabled via `graphql: true` in `valence.config.ts`. Repo-wide rules: root `AGENT
   single-document `locale` argument must be a configured code (else `Invalid locale: <code>`,
   `BAD_USER_INPUT`, no read), and a read without one uses `defaultLocale`: a GraphQL scalar cannot
   carry the stored `{ en: ... }` object. Fallback comes from the Local API, as in REST.
+  `create<Type>`/`update<Type>` take the same `locale` (checked before writing, default
+  `defaultLocale`) and answer with the document read back in it (`readBackIn`), because the written
+  row holds the whole locale object.
 - `handler.ts` — `createGraphQLHandler`/`createGraphQLRoutes`: `POST /graphql`. Bodies are read with cms
   `safeReadBody` (1 MB cap; 413 above it, 400 on a broken or dropped stream, never a rejection),
   Result-based error mapping to GraphQL errors.

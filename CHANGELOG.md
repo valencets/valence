@@ -211,6 +211,17 @@ process's zone, 16:00 UTC on a server in Chicago; it is now stored as 10:00 UTC,
 datetime inputs and `publish_at` already read it. A client that meant the server's local time
 must send the offset. The Local API and GraphQL still pass the value through as sent (Known gaps).
 
+**@valencets/cms: a write to a localized field that names no locale goes to the default
+locale.** A Local API `create` or REST `POST` with no locale stored the bare value in the JSONB
+column, where it read `null` in every locale; it is now stored as `{ "<defaultLocale>": value }`.
+An `update` or `PATCH` with no locale replaced the whole column, dropping the other locales; it
+now merges the value into the default locale and keeps the rest. A Local API value that names
+its locales (`{ en: 'Hello', es: 'Hola' }`, every key a configured locale code) is stored as it
+is on create and merged locale by locale on update, so an update can no longer remove a locale
+by leaving it out of the object: send `{ es: null }` to clear one. `createLocalApi` takes the
+locale codes as `options.locales` (default: just `defaultLocale`); `buildCms` passes them. Apps
+without `localization` are unchanged.
+
 ### Fixes and additions
 
 - cms: `localization.fallback` (in `buildCms` or `valence.config.ts`) is read. It was accepted and ignored, so a read in a
@@ -388,13 +399,20 @@ must send the offset. The Local API and GraphQL still pass the value through as 
   `CmsInstance.localization`; `generateGraphQLSchema(collections, api, { localization })` and
   `buildCollectionResolvers(api, collections, { localization })` take them as an optional
   argument, and without it the locale passes through unchecked as before.
+- graphql: `create<Type>` and `update<Type>` take a `locale` argument, checked like the queries'
+  (`Invalid locale: xx`, `BAD_USER_INPUT`, nothing written); without one they write the default
+  locale. They answer with the document read back in that locale; a create on a localized
+  collection answered the raw `{ en: ... }` object, which a String cannot carry.
+- cms: an update of a localized collection naming a field the collection does not have is refused
+  as `INVALID_INPUT` "Invalid field name: nope", as on other collections; with a locale it reached
+  Postgres and came back as an `INTERNAL` "column does not exist".
 
 ### Known gaps
 
-- cms: a write without a locale to a localized field stores the bare value (`"Neu"`) in its
-  JSONB column instead of `{ "en": "Neu" }`, on REST `POST /api/:collection`, the Local API and
-  GraphQL mutations alike; the document then reads `null` for that field in every locale. Pass
-  `?locale=` (REST) or `locale` (Local API). GraphQL mutations take no `locale` yet.
+- cms: the Local API's `DocumentData` type has no room for a value per locale, so TypeScript
+  callers writing `{ en: 'Hello', es: 'Hola' }` without a locale need a cast; the runtime takes it.
+  A localized `json` field whose value is an object keyed only by locale codes is read as one
+  value per locale when written without a locale.
 - cms: with `fallback: false`, `?search=` (and the Local API `search`) still matches text in any
   locale, so a row can come back with the searched field `null` in the locale asked for.
 - graphql: `update<Type>` uses the create input type, so a required field must be sent on
