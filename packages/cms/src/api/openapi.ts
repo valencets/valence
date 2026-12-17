@@ -14,7 +14,7 @@ interface JsonSchemaProperty {
   readonly description?: string
   readonly items?: JsonSchemaProperty | SchemaRef
   readonly properties?: Record<string, JsonSchemaProperty | SchemaRef>
-  readonly enum?: readonly string[]
+  readonly enum?: ReadonlyArray<string | null>
   readonly additionalProperties?: boolean
   readonly nullable?: boolean
   readonly default?: string | number | boolean
@@ -115,7 +115,9 @@ const NULLABLE_WHEN_OPTIONAL: ReadonlySet<string> = new Set(['number', 'boolean'
 
 function fieldToJsonSchema (f: FieldConfig): JsonSchemaProperty {
   const prop = fieldTypeSchema(f)
-  return f.required !== true && NULLABLE_WHEN_OPTIONAL.has(f.type) ? { ...prop, nullable: true } : prop
+  if (f.required === true || !NULLABLE_WHEN_OPTIONAL.has(f.type)) return prop
+  // OpenAPI 3.0.3: nullable does not widen an enum, so a select's enum must list null itself
+  return prop.enum === undefined ? { ...prop, nullable: true } : { ...prop, enum: [...prop.enum, null], nullable: true }
 }
 
 function fieldTypeSchema (f: FieldConfig): JsonSchemaProperty {
