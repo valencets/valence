@@ -57,3 +57,21 @@ describe('media upload field with image UI', () => {
     expect(html).not.toContain('focal-point-selector')
   })
 })
+
+// Focal point and variant sizes are read back from stored JSON; a value that is not a
+// number must not reach the markup raw.
+describe('media upload field escapes stored numbers', () => {
+  const mediaField = { type: 'media' as const, name: 'cover', relationTo: 'media' }
+
+  it('escapes focal point values', () => {
+    const ctx: UploadContext = JSON.parse('{"focalPoint":true,"focalX":"0.5\\"><b>pwn</b>","focalY":"0.5\\"><b>pwn</b>","storedPath":"a.jpg"}')
+    const html = renderFieldInput(mediaField, 'a', undefined, ctx)
+    expect(html).not.toContain('<b>pwn</b>')
+  })
+
+  it('escapes variant width and height', () => {
+    const ctx: UploadContext = JSON.parse('{"storedPath":"a.jpg","sizes":{"thumb":{"filename":"a-thumb.jpg","width":"1<b>pwn</b>","height":"2<b>pwn</b>"}}}')
+    const html = renderFieldInput(mediaField, 'a', undefined, ctx)
+    expect(html).not.toContain('<b>pwn</b>')
+  })
+})

@@ -404,3 +404,23 @@ describe('renderListView() — bulk operation checkboxes', () => {
     expect(html).toContain('value="abc-123"')
   })
 })
+
+// Field names and pagination numbers come from the caller; the list view must not
+// trust them to be markup-safe, so every interpolation goes through escapeHtml.
+describe('renderListView() — escapes caller values in markup', () => {
+  it('escapes a select field name in the filter control', () => {
+    const col = collection({
+      slug: 'posts',
+      fields: [field.select({ name: 'x"><b>pwn</b>', options: [{ label: 'A', value: 'a' }] })]
+    })
+    const html = renderListView({ col, docs: [{ id: '1' }] })
+    expect(html).not.toContain('<b>pwn</b>')
+  })
+
+  it('escapes page numbers that are not numbers', () => {
+    // Shaped like a JSON body a caller might pass straight through.
+    const pagination = JSON.parse('{"totalDocs":25,"page":"2<b>pwn</b>","totalPages":"3<b>pwn</b>","hasNextPage":true,"hasPrevPage":true}')
+    const html = renderListView({ col: makeCol(), docs: baseDocs, pagination })
+    expect(html).not.toContain('<b>pwn</b>')
+  })
+})
