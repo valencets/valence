@@ -230,4 +230,28 @@ describe('admin form saves array, blocks, multiselect and group fields (#389)', 
     expect(res.status).toBe(302)
     expect((await onlyRow()).tags).toEqual([])
   })
+
+  it('a stored multiselect value that is no longer an option is shown, refused on an unchanged save, and dropped only when deselected', async () => {
+    const created = await app.cms.api.create({
+      collection: 'things',
+      data: { title: 'Stale', tags: JSON.stringify(['b', 'gone']) }
+    })
+    expect(created.isOk()).toBe(true)
+    const stored = await onlyRow()
+    const id = String(stored.id)
+
+    const { html, fields } = await formPage(`/admin/things/${id}/edit`)
+    expect(html).toContain('gone (not an option)')
+    const unchanged = await postForm(`/admin/things/${id}/edit`, withValues(fields, []))
+    expect(unchanged.status).toBe(400)
+    expect(unchanged.text).toContain('tags')
+    expect((await onlyRow()).tags).toEqual(stored.tags)
+
+    // A fresh page: the refused post used up the form's CSRF token
+    const again = await formPage(`/admin/things/${id}/edit`)
+    const deselected = again.fields.filter(([name, value]) => !(name === 'tags' && value === 'gone'))
+    const res = await postForm(`/admin/things/${id}/edit`, withValues(deselected, []))
+    expect(res.status).toBe(302)
+    expect((await onlyRow()).tags).toEqual(['b'])
+  })
 })
