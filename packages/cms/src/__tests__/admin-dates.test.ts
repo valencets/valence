@@ -169,6 +169,20 @@ describe('admin date form keeps a time of day', () => {
     expect(renderFieldInput(starts, '2026-12-01T03:30:15')).toContain('step="1"')
   })
 
+  it('a value with milliseconds keeps them in the form value and lets the input hold them', () => {
+    expect(toFormValue(new Date('2026-12-01T03:30:15.123Z'))).toBe('2026-12-01T03:30:15.123')
+    expect(toFormValue(new Date('2026-12-01T03:30:00.500Z'))).toBe('2026-12-01T03:30:00.500')
+    const html = renderFieldInput(starts, '2026-12-01T03:30:15.123')
+    expect(html).toContain('type="datetime-local"')
+    expect(html).toContain('value="2026-12-01T03:30:15.123"')
+    expect(html).toContain('step="0.001"')
+  })
+
+  it('the post reads a zone-less time with milliseconds as UTC', () => {
+    const data = decodeAdminForm([starts], new URLSearchParams({ starts: '2026-12-01T03:30:15.123' }))
+    expect(data.starts).toBe('2026-12-01T03:30:15.123Z')
+  })
+
   it('a zoned value (a default, a localized map entry) is shown in UTC', () => {
     expect(renderFieldInput(starts, '2026-12-01T09:30:00+06:00')).toContain('value="2026-12-01T03:30"')
     expect(renderFieldInput(starts, '2026-12-01T00:00:00.000Z')).toMatch(/type="date"[^>]*value="2026-12-01"/)

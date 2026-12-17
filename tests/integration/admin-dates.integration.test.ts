@@ -182,6 +182,20 @@ describe('admin prints stored dates as stored, with the server in Chicago', () =
   })
 })
 
+describe('admin keeps milliseconds through an unchanged save', () => {
+  it('an edit form posted back unchanged keeps 03:30:15.123 UTC to the millisecond', async () => {
+    const id = await createEvent('2026-12-01T03:30:15.123Z')
+    const page = await request.get(`/admin/events/${id}/edit`)
+
+    const res = await request.post(`/admin/events/${id}/edit`)
+      .set('Content-Type', 'application/x-www-form-urlencoded')
+      .send(new URLSearchParams(browserFormFields(page.text)).toString())
+
+    expect(res.status).toBe(302)
+    expect(await startsOf(id)).toBe('2026-12-01T03:30:15.123Z')
+  })
+})
+
 /**
  * What the array and blocks editors post after an editor touches a row: each row rebuilt
  * from its inputs' values, so a date with a time is the datetime-local value, zone-less.
