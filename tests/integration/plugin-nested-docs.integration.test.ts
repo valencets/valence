@@ -175,6 +175,19 @@ describe('plugin-nested-docs breadcrumbs in real Postgres', () => {
     expect(await storedTrail(install.id)).toEqual([...sent, { id: install.id, label: 'Install' }])
   })
 
+  it('refuses that move when the deepest page below holds an old trail a caller wrote', async () => {
+    const a = await seedChain('A', 60, null)
+    const b = await seedChain('B', 42, null)
+    // What a row stored before the plugin owned the trail could hold: any caller's list
+    const old = [...Array.from({ length: 150 }, (_, i) => ({ id: randomUUID(), label: `X${i}` })), { id: b[41]!, label: 'B41' }]
+    await pool.sql.unsafe('UPDATE "pages" SET breadcrumbs = $1::text::jsonb WHERE id = $2', [JSON.stringify(old), b[41]!])
+    const moved = await request.patch(`/api/pages/${b[0]!}`).set('Content-Type', 'application/json').send({ parent: a[59]! })
+    expect(moved.status).toBe(400)
+    expect(JSON.stringify(moved.body)).toMatch(/would put [0-9a-f-]+ deeper than 100 levels/)
+    const rows = await pool.sql.unsafe('SELECT parent FROM "pages" WHERE id = $1', [b[0]!])
+    expect(rows[0]?.parent).toBeNull()
+  }, 60_000)
+
   it('allows a move that puts the deepest page exactly 100 levels down, and that page still saves', async () => {
     const a = await seedChain('A', 60, null)
     const b = await seedChain('B', 41, null)

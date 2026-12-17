@@ -244,6 +244,19 @@ describe('nestedDocsPlugin', () => {
       await expect(runHook(db, 'b0')).rejects.toThrow(/pages b0: moving it would put b41 deeper than 100 levels/)
     })
 
+    it('refuses that move when a page below holds an old trail it did not get from this hook', async () => {
+      // Rows written before the hook owned the trail may hold any caller's trail: its length is no
+      // evidence that the tree was already this deep
+      const a: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, parent: i === 0 ? null : `a${i - 1}` }))
+      const b: Row[] = Array.from({ length: 42 }, (_, i) => ({ id: `b${i}`, title: `B${i}`, parent: i === 0 ? 'a59' : `b${i - 1}` }))
+      const junk = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, label: `X${i}` }))
+      const endsWithSelf = [...junk, { id: 'b41', label: 'B41' }]
+      for (const stale of [junk, endsWithSelf, 'not a trail']) {
+        const db = fakeDb([...a, ...b.slice(0, 41), { ...b[41]!, breadcrumbs: stale }])
+        await expect(runHook(db, 'b0')).rejects.toThrow(/pages b0: moving it would put b41 deeper than 100 levels/)
+      }
+    })
+
     it('allows a move that puts the deepest page below it exactly 100 levels down', async () => {
       const a: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, parent: i === 0 ? null : `a${i - 1}` }))
       const b: Row[] = Array.from({ length: 41 }, (_, i) => ({ id: `b${i}`, title: `B${i}`, parent: i === 0 ? 'a59' : `b${i - 1}` }))
