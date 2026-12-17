@@ -36,6 +36,7 @@ import type { PaginatedResult } from '../db/query-types.js'
 import { readStringBody, bodyErrorStatus, closeIfTooLarge } from '../api/read-body.js'
 import { createRateLimiter } from '../auth/rate-limit.js'
 import { generateConditionalSchema, generateConditionalPartialSchema } from '../validation/zod-generator.js'
+import { validationMessage } from '../validation/validate-document.js'
 import { setFlashCookie, readFlash, clearFlashCookie } from './flash.js'
 import { decodeAdminForm, toFormSnapshot } from './form-body.js'
 import type { AdminFormData, AdminFormValue } from './form-body.js'
@@ -658,9 +659,8 @@ export function createAdminRoutes (
         const zodSchema = generateConditionalSchema(col.fields, toFormSnapshot(hooked.value))
         const validation = zodSchema.safeParse(hooked.value)
         if (!validation.success) {
-          const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: validationMessage(validation.error) }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
@@ -877,9 +877,8 @@ export function createAdminRoutes (
         const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(hooked.value))
         const validation = zodSchema.safeParse(hooked.value)
         if (!validation.success) {
-          const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
           const token = freshCsrfToken(req)
-          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Validation failed: ${issues}` }, undefined, localeConfig)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: validationMessage(validation.error) }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }

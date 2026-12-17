@@ -6,6 +6,7 @@ import { createLocalApi } from './local-api.js'
 import { sendApiJson, sendErrorJson, sendBodyErrorJson, safeReadBody, safeJsonParse } from './http-utils.js'
 import type { DocumentData } from '../db/query-builder.js'
 import { generateZodSchema, generatePartialSchema, generateDraftSchema } from '../validation/zod-generator.js'
+import { validationMessage } from '../validation/validate-document.js'
 import { findBadDateFilter, utcDateFilters } from '../validation/date-text.js'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { PaginatedResult, WhereClause } from '../db/query-types.js'
@@ -381,8 +382,7 @@ export function createRestRoutes (
         if (hooked === null) return
         const validation = schema.safeParse(hooked)
         if (!validation.success) {
-          const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
-          sendErrorJson(res, `Validation failed: ${issues}`, 400)
+          sendErrorJson(res, validationMessage(validation.error), 400)
           return
         }
         const result = await api.create({ collection: slug, data: withPublishAt(validation.data as DocumentData, schedule.value), draft: isDraft, locale, skipBeforeValidate: true, skipValidation: true })
@@ -442,8 +442,7 @@ export function createRestRoutes (
         if (hooked === null) return
         const validation = safePatchSchema.safeParse(hooked)
         if (!validation.success) {
-          const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
-          sendErrorJson(res, `Validation failed: ${issues}`, 400)
+          sendErrorJson(res, validationMessage(validation.error), 400)
           return
         }
         const result = await api.update({
