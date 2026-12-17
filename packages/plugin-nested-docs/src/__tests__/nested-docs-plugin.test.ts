@@ -235,6 +235,15 @@ describe('nestedDocsPlugin', () => {
       await expect(runHook(db, 'b0')).rejects.toThrow(/pages b0: moving it would put b41 deeper than 100 levels/)
     })
 
+    it('refuses that move even when the moved page arrives with a long trail of its own, as a Local API caller can send', async () => {
+      // The page's own data is the caller's: a 150-entry trail must not pass the move off as a rename
+      const a: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, parent: i === 0 ? null : `a${i - 1}` }))
+      const b: Row[] = Array.from({ length: 42 }, (_, i) => ({ id: `b${i}`, title: `B${i}`, parent: i === 0 ? 'a59' : `b${i - 1}` }))
+      const sent = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, label: `X${i}` }))
+      const db = fakeDb([...a, { ...b[0]!, breadcrumbs: sent }, ...b.slice(1)])
+      await expect(runHook(db, 'b0')).rejects.toThrow(/pages b0: moving it would put b41 deeper than 100 levels/)
+    })
+
     it('allows a move that puts the deepest page below it exactly 100 levels down', async () => {
       const a: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, parent: i === 0 ? null : `a${i - 1}` }))
       const b: Row[] = Array.from({ length: 41 }, (_, i) => ({ id: `b${i}`, title: `B${i}`, parent: i === 0 ? 'a59' : `b${i - 1}` }))
