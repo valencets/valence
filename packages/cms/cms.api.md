@@ -186,6 +186,7 @@ export interface CmsInstance {
     readonly collections: CollectionRegistry;
     // (undocumented)
     readonly globals: GlobalRegistry;
+    readonly localization?: LocalizationConfig | undefined;
     // (undocumented)
     readonly pluginHooks: readonly PluginHooks[];
     // (undocumented)

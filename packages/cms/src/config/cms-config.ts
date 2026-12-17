@@ -56,6 +56,8 @@ export interface CmsInstance {
   readonly restRoutes: Map<string, RestRouteEntry>
   readonly adminRoutes: Map<string, RestRouteEntry>
   readonly pluginHooks: readonly PluginHooks[]
+  /** The `localization` this instance was built with (after plugins), for APIs mounted beside it that must check a locale. */
+  readonly localization?: LocalizationConfig | undefined
 }
 
 export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError> {
@@ -144,6 +146,7 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
     globals,
     restRoutes,
     adminRoutes,
-    pluginHooks
+    pluginHooks,
+    localization: config.localization
   })
 }
