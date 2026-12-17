@@ -94,13 +94,19 @@ function renderSelect (f: FieldConfig, value: string): string {
 }
 
 // A date with a time of day gets a datetime-local input in UTC, as publish at does, so
-// saving the form does not cut it to midnight. step="1" keeps stored seconds.
+// saving the form does not cut it to midnight. The step lets the input hold stored seconds
+// (step="1") or milliseconds (step="0.001"); the default step of 60 would refuse them.
+function dateInputStep (inputValue: string): string {
+  if (inputValue.length > 19) return ' step="0.001"'
+  return inputValue.length > 16 ? ' step="1"' : ''
+}
+
 function renderDateInput (f: FieldConfig, value: string): string {
   const req = f.required ? ' required' : ''
   const inputValue = toDateInputValue(value)
   const withTime = inputValue.includes('T')
   const type = withTime ? 'datetime-local' : 'date'
-  const step = withTime && inputValue.length > 16 ? ' step="1"' : ''
+  const step = withTime ? dateInputStep(inputValue) : ''
   const zone = withTime ? ' (UTC)' : ''
   return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}${zone}</span><input class="form-input" type="${type}" name="${escapeHtml(f.name)}" value="${escapeHtml(inputValue)}"${step}${req}></label>`
 }

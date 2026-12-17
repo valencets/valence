@@ -35,11 +35,18 @@ export function formatDateValue (value: Date | string): string {
   return iso.slice(11, 23) === '00:00:00.000' ? iso.slice(0, 10) : formatTimestamp(date)
 }
 
-const ZONELESS_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/
+const ZONELESS_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/
+
+// HH:MM, HH:MM:SS or HH:MM:SS.mmm: as short as the stored time allows, so an unchanged save
+// writes back the same instant
+function inputTime (iso: string): string {
+  const millis = iso.slice(19, 23)
+  return millis === '.000' ? utcTime(iso) : iso.slice(11, 23)
+}
 
 /**
  * The value for the admin's date input: `YYYY-MM-DD` for a day, or a zone-less UTC
- * `YYYY-MM-DDTHH:MM[:SS]` for a datetime-local input when the value has a time of day.
+ * `YYYY-MM-DDTHH:MM[:SS[.mmm]]` for a datetime-local input when the value has a time of day.
  * Text that is not a date (what an editor typed, shown back after a failed save) passes through.
  */
 export function toDateInputValue (value: Date | string): string {
@@ -49,7 +56,7 @@ export function toDateInputValue (value: Date | string): string {
   if (date === null) return String(value)
   const iso = date.toISOString()
   if (iso.slice(11, 23) === '00:00:00.000') return iso.slice(0, 10)
-  return `${iso.slice(0, 10)}T${utcTime(iso)}`
+  return `${iso.slice(0, 10)}T${inputTime(iso)}`
 }
 
 /** A datetime-local value posted for a date field carries no zone; the admin means UTC. */
