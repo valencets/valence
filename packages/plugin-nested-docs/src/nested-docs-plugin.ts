@@ -90,8 +90,18 @@ interface Rewrite {
   readonly names: FieldNames
   readonly rootId: string
   readonly seen: Set<string>
-  /** Only a save that lengthens the page's own trail can push a page below it past the limit. */
-  readonly checkDepth: boolean
+}
+
+/**
+ * Whether a page below may not take its new trail: more ancestors than a save accepts, and longer
+ * than the trail it has stored. Judged from that page's own stored row, which only this hook
+ * writes, not from the saved page's data, which the caller sends. A rename keeps every length, so
+ * a tree already past the limit (from before this check) still takes it.
+ */
+function deepensPastLimit (child: Row, trail: readonly BreadcrumbEntry[], names: FieldNames): boolean {
+  if (trail.length <= MAX_DEPTH + 1) return false
+  const before = child[names.breadcrumbs]
+  return !Array.isArray(before) || trail.length > before.length
 }
 
 /**
@@ -106,10 +116,9 @@ async function rewriteDescendants (run: Rewrite, parentId: string, parentTrail: 
   for (const child of children.value) {
     if (seen.has(child.id)) return loopError(slug, child.id)
     if (seen.size > MAX_DESCENDANTS) return tooManyError(slug, run.rootId)
-    // parentTrail ends with the parent, so its length is the child's number of ancestors
-    if (run.checkDepth && parentTrail.length > MAX_DEPTH) return tooDeepBelowError(slug, run.rootId, child.id)
-    seen.add(child.id)
     const trail = [...parentTrail, { id: child.id, label: labelOf(child, names) }]
+    if (deepensPastLimit(child, trail, names)) return tooDeepBelowError(slug, run.rootId, child.id)
+    seen.add(child.id)
     const written = await db.update(slug, child.id, { [names.breadcrumbs]: trail })
     if (written.isErr()) return { ok: false, message: written.error.message }
     const deeper = await rewriteDescendants(run, child.id, trail)
@@ -149,13 +158,10 @@ function makeBreadcrumbHook (slug: string, names: FieldNames) {
     const trail = [...above.crumbs, { id, label: labelOf(args.data, names) }]
     const stored = args.data[names.breadcrumbs]
     if (JSON.stringify(stored) === JSON.stringify(trail)) return undefined
-    // A rename keeps the trail's length: it deepens nothing, so a tree already past the limit
-    // below it (from before this check) still takes the rename. A first save or a move down is checked.
-    const checkDepth = !Array.isArray(stored) || trail.length > stored.length
 
     const written = await db.update(slug, id, { [names.breadcrumbs]: trail })
     if (written.isErr()) return Promise.reject(new Error(written.error.message))
-    const below = await rewriteDescendants({ db, slug, names, rootId: id, seen: new Set([id]), checkDepth }, id, trail)
+    const below = await rewriteDescendants({ db, slug, names, rootId: id, seen: new Set([id]) }, id, trail)
     if (!below.ok) return Promise.reject(new Error(below.message))
     return { ...args.data, [names.breadcrumbs]: trail }
   }
