@@ -14,6 +14,7 @@ import { renderDashboard } from './dashboard.js'
 import { renderListView } from './list-view.js'
 import type { ListViewPagination } from './list-view.js'
 import { readListFilters } from './list-filters.js'
+import { utcDateFilters } from '../validation/date-text.js'
 import { renderEditView, renderFormFieldsFragment } from './edit-view.js'
 import type { EditViewLocaleConfig } from './edit-view.js'
 import type { LocalizationConfig } from '../config/cms-config.js'
@@ -559,7 +560,7 @@ export function createAdminRoutes (
           orderBy: { field: sort, direction: dir },
           page,
           perPage,
-          filters: Object.keys(queryFilters).length > 0 ? queryFilters : undefined,
+          filters: Object.keys(queryFilters).length > 0 ? utcDateFilters(col.fields, queryFilters) : undefined,
           includeDrafts: true,
           locale
         }

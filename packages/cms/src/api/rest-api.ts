@@ -6,6 +6,7 @@ import { createLocalApi } from './local-api.js'
 import { sendApiJson, sendErrorJson, sendBodyErrorJson, safeReadBody, safeJsonParse } from './http-utils.js'
 import type { DocumentData } from '../db/query-builder.js'
 import { generateZodSchema, generatePartialSchema, generateDraftSchema } from '../validation/zod-generator.js'
+import { utcDateFilters } from '../validation/date-text.js'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { PaginatedResult, WhereClause } from '../db/query-types.js'
 import type { DocumentRow } from '../db/query-builder.js'
@@ -181,7 +182,7 @@ function parseQueryParams (
       orderBy: sortField !== null ? { field: sortField, direction } : undefined,
       page,
       perPage,
-      filters: Object.keys(where).length > 0 ? where : undefined,
+      filters: Object.keys(where).length > 0 ? utcDateFilters(col.fields, where) : undefined,
       includeDrafts,
       locale: localeVal
     }
