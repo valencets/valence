@@ -268,6 +268,9 @@ function buildObjectSchema (fields: readonly FieldConfig[], wrapLocalized?: bool
           (val) => (typeof val === 'string' && val === '') ? undefined : val,
           fieldSchema.optional()
         )
+      } else if (f.type === 'boolean') {
+        // null is "no value", as on the fields above; '' is left to the form decoder
+        fieldSchema = fieldSchema.nullable().optional()
       } else {
         fieldSchema = fieldSchema.optional()
       }

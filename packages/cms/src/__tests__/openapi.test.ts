@@ -458,7 +458,7 @@ describe('generateOpenApiSpec()', () => {
           field.number({ name: 'price' }),
           field.date({ name: 'due', required: true }),
           field.text({ name: 'note' }),
-          field.boolean({ name: 'done' }),
+          field.boolean({ name: 'done', required: true }),
           field.multiselect({ name: 'tags', options: [{ label: 'X', value: 'x' }] })
         ]
       })
@@ -472,7 +472,7 @@ describe('generateOpenApiSpec()', () => {
       expect(output.price?.nullable).toBe(true)
     })
 
-    it('leaves required fields and text, boolean and multiselect without nullable', () => {
+    it('leaves required fields (a boolean too), text and multiselect without nullable', () => {
       const input = spec.components.schemas.itemsInput?.properties as Record<string, Record<string, unknown>>
       for (const name of ['due', 'note', 'done', 'tags']) {
         expect(input[name]?.nullable).toBeUndefined()
