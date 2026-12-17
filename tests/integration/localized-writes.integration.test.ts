@@ -169,3 +169,13 @@ describe('localized writes that name no locale', () => {
     expect(await stored('gql-xx')).toBeUndefined()
   })
 })
+
+describe('a localized update with nothing to set', () => {
+  it('returns the document and changes no locale', async () => {
+    const created = await app.cms.api.create({ collection: 'articles', data: { title: { en: 'Hello', es: 'Hola' }, slug: 'empty-update' } })
+    const id = created.isOk() ? String(created.value.id) : ''
+    const updated = await app.cms.api.update({ collection: 'articles', id, data: {}, locale: 'es' })
+    expect(updated.isOk() ? updated.value.slug : updated.error.message).toBe('empty-update')
+    expect((await stored('empty-update')).title).toEqual({ en: 'Hello', es: 'Hola' })
+  })
+})

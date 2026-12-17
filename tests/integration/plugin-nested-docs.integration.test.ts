@@ -185,3 +185,37 @@ describe('plugin-nested-docs breadcrumbs in real Postgres', () => {
     expect(leaf.status).toBe(200)
   }, 60_000)
 })
+
+// The lock hook drops a trail the caller sends, so an update that sent only a trail reached SQL
+// with nothing to set and failed with "syntax error at or near WHERE"; before the drop it worked.
+describe('an update that sends only a trail, or nothing', () => {
+  it('Local API: succeeds and leaves the real trail', async () => {
+    const home = await create('Home')
+    const docs = await create('Docs', home.id)
+    const sent = JSON.stringify([{ id: 'x', label: 'X' }])
+    const updated = await app.cms.api.update({ collection: 'pages', id: docs.id, data: { breadcrumbs: sent } })
+    expect(updated.isOk() ? 'ok' : updated.error.message).toBe('ok')
+    expect(await storedTrail(docs.id)).toEqual([{ id: home.id, label: 'Home' }, { id: docs.id, label: 'Docs' }])
+  })
+
+  it('REST PATCH (a JSON field takes JSON text): answers 200 with the real trail', async () => {
+    const home = await create('Home')
+    const res = await request.patch(`/api/pages/${home.id}`).set('Content-Type', 'application/json')
+      .send({ breadcrumbs: JSON.stringify([{ id: 'x', label: 'X' }]) })
+    expect(res.body.error).toBeUndefined()
+    expect(res.status).toBe(200)
+    expect(res.body.breadcrumbs).toEqual([{ id: home.id, label: 'Home' }])
+    expect(await storedTrail(home.id)).toEqual([{ id: home.id, label: 'Home' }])
+  })
+
+  it('Local API update {} returns the document unchanged', async () => {
+    const home = await create('Home')
+    const updated = await app.cms.api.update({ collection: 'pages', id: home.id, data: {} })
+    expect(updated.isOk() ? updated.value.title : updated.error.message).toBe('Home')
+  })
+
+  it('Local API update {} of a page that does not exist is still not found', async () => {
+    const updated = await app.cms.api.update({ collection: 'pages', id: randomUUID(), data: {} })
+    expect(updated.isErr() ? updated.error.code : 'ok').toBe('NOT_FOUND')
+  })
+})
