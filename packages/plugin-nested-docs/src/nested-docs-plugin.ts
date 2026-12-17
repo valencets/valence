@@ -131,13 +131,18 @@ async function rewriteDescendants (run: Rewrite, parentId: string, parentTrail: 
  * Runs before the row is written. Under READ COMMITTED two moves at once (A under B, B under A)
  * would each read the other's old parent and both pass; the collection lock makes tree writes
  * take turns, so the second reads the first's committed move and is refused as a loop.
+ *
+ * It also drops a trail the caller sends. The trail is the plugin's to write: kept, it would be
+ * stored, and a move sent with its own new trail would look unchanged after the write and leave
+ * every page below it with the old one.
  */
-function makeLockHook (slug: string) {
+function makeLockHook (slug: string, breadcrumbField: string) {
   return async (args: HookArgs): Promise<HookData | undefined> => {
-    if (args.db === undefined) return undefined
+    const { [breadcrumbField]: _sent, ...data } = args.data
+    if (args.db === undefined) return data
     const locked = await args.db.lock(slug)
     if (locked.isErr()) return Promise.reject(new Error(locked.error.message))
-    return undefined
+    return data
   }
 }
 
@@ -198,7 +203,7 @@ function injectNestedDocFields (col: CollectionConfig, opts: NestedDocsPluginOpt
   const afterChange = [...existingAfterChange, makeBreadcrumbHook(col.slug, names)]
   // The lock goes first: a user hook that writes a row through args.db and only then waited for
   // the tree lock would deadlock with a tree write that holds the lock and waits for that row
-  const beforeChange = [makeLockHook(col.slug), ...(col.hooks?.beforeChange ?? [])]
+  const beforeChange = [makeLockHook(col.slug, breadcrumbFieldName), ...(col.hooks?.beforeChange ?? [])]
 
   return {
     ...col,
