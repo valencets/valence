@@ -47,6 +47,10 @@ src/
   `sendBodyErrorJson` from `api/http-utils.ts`. Never `throw`/reject out of a body read.
 - **Auth:** media upload requires a validated `cms_session`; media serve is deliberately public.
   Session cookies: `httpOnly; SameSite=Lax; Secure` (Secure follows transport). CSRF token on all admin forms, bound to the session (`admin/csrf-store.ts`).
+- **Dates in the admin:** a date field is a TIMESTAMPTZ that comes back as a `Date`. Never print it with
+  `String()`, `toString` or `toLocaleString` (server zone): use `admin/format-date.ts` (`formatDateValue`,
+  `formatTimestamp`, `toDateInputValue`). The admin shows and reads every time in UTC. The e2e server
+  runs in America/Chicago (`tests/e2e/global-setup.ts`) so a zone slip shows up there.
 - Admin views are plain HTML strings — no template engine, no client framework. Interactivity comes from
   `@valencets/ui` components and `@valencets/reactive` signals.
 - The admin CSP allows scripts by nonce only, so inline `on*` attributes never run. Render a class or

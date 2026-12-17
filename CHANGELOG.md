@@ -352,9 +352,23 @@ becomes `editor`); pass `null` to keep the old result.
   collection's `password_hash`) are no longer put in the search index by the migration generator.
 - cms: `GET /api/<slug>/:id?locale=es` reads that locale, as the list route does; it returned the
   raw JSONB object and took any locale code. `findByID` takes `locale`.
+- cms: the admin prints stored dates in UTC instead of the server's zone. The list and the
+  dashboard printed a date field with `Date#toString`, so on a server west of UTC a date saved as
+  2026-12-01 showed as `Mon Nov 30 2026 18:00:00 GMT-0600`; the dashboard's Created column did
+  the same, and revision history used `toLocaleString` (server zone and locale). A date with no
+  time of day now shows as `2026-12-01`; one with a time, `created_at` and revision times show as
+  `2026-12-01 03:30 UTC` (seconds when set). In the edit form, a date that has a time of day gets
+  a `datetime-local` input labelled UTC instead of a date input; before, the date input showed
+  only the day and saving the form unchanged cut the time to midnight. The admin form reads a
+  zone-less date and time posted for a date field (`2026-12-01T03:30`) as UTC, as it already
+  does for publish at; before, it was read in the server's zone.
 
 ### Known gaps
 
+- cms: REST, GraphQL and the Local API read a zone-less date and time for a date field
+  (`2026-12-01T10:00`) in the Node process's zone (postgres.js passes it through `new Date()`):
+  on a server in Chicago it is stored as 16:00 UTC. A date alone, or a time with `Z` or an
+  offset, is stored as sent. Send a zone to be safe.
 - cms: blank values are checked by REST and the admin only. The Local API and GraphQL mutations
   run no field validation; a Local API create stores `''` in a required text.
 - cms: `defaultValue` is applied by the application, not the database: the generated DDL has no
