@@ -226,6 +226,15 @@ interface CollectionTypes {
   readonly config: CollectionConfig
 }
 
+// A json field is a String, but the Local API reads its JSONB column as the value itself:
+// an object or array goes out as its JSON text, which a String can carry
+function jsonTextResolver (name: string): GraphQLFieldResolver<unknown, unknown> {
+  return (source) => {
+    const value = (source as { readonly [key: string]: unknown } | null)?.[name]
+    return value === null || value === undefined || typeof value === 'string' ? value : JSON.stringify(value)
+  }
+}
+
 function buildObjectFields (
   config: CollectionConfig,
   typeMap: Map<string, CollectionTypes>,
@@ -243,6 +252,8 @@ function buildObjectFields (
         ? related.objectType
         : GraphQLString
       result[field.name] = { type: resolvedType }
+    } else if (field.type === 'json') {
+      result[field.name] = { type: GraphQLString, resolve: jsonTextResolver(field.name) }
     } else {
       result[field.name] = { type: resolveOutputType(field, scope) }
     }
