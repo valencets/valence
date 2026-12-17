@@ -58,6 +58,16 @@ const tagged = collection({
   hooks: { beforeValidate: [labelFromCode] }
 })
 
+// `tier` may not be set by a create: the caller's value is dropped and the default stands in
+const plans = collection({
+  slug: 'plans',
+  access: { read: () => true, create: () => true, update: () => true, delete: () => true },
+  fields: [
+    field.text({ name: 'title', required: true }),
+    field.text({ name: 'tier', defaultValue: 'free', access: { create: () => false } })
+  ]
+})
+
 let pool: DbPool
 let app: TestApp
 let request: supertest.Agent
@@ -82,8 +92,9 @@ beforeAll(async () => {
   await pool.sql.unsafe(generateCreateTableSql(members))
   await pool.sql.unsafe(generateCreateTableSql(notices))
   await pool.sql.unsafe(generateCreateTableSql(tagged))
+  await pool.sql.unsafe(generateCreateTableSql(plans))
 
-  app = await startTestApp({ pool, collections: [members, notices, tagged], requireAuth: false })
+  app = await startTestApp({ pool, collections: [members, notices, tagged, plans], requireAuth: false })
   request = supertest.agent(app.server)
   const gql = createGraphQLRoutes(app.cms).get('/graphql')
   gqlServer = createServer((req, res) => { gql?.POST?.(req, res, {})?.catch(() => res.end()) })
@@ -106,6 +117,7 @@ beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "members"')
   await pool.sql.unsafe('DELETE FROM "notices"')
   await pool.sql.unsafe('DELETE FROM "tagged"')
+  await pool.sql.unsafe('DELETE FROM "plans"')
 })
 
 async function onlyMember (): Promise<Record<string, unknown>> {
@@ -224,6 +236,24 @@ describe('Local API and GraphQL create', () => {
     expect(res.body.errors).toBeUndefined()
     expect(res.body.data.createMember.role).toBe('editor')
     expectDefaults(await onlyMember())
+  })
+})
+
+describe('a field a create may not set', () => {
+  it('gets its default on a Local API create', async () => {
+    const result = await app.cms.api.create({ collection: 'plans', data: { title: 'Starter' } })
+
+    expect(result.isOk()).toBe(true)
+    const rows = await pool.sql`SELECT tier FROM "plans"`
+    expect(rows[0]?.tier).toBe('free')
+  })
+
+  it('gets its default, not the value sent, on a REST create', async () => {
+    const res = await postJson('/api/plans', { title: 'Starter', tier: 'gold' })
+
+    expect(res.status).toBe(201)
+    const rows = await pool.sql`SELECT tier FROM "plans"`
+    expect(rows[0]?.tier).toBe('free')
   })
 })
 
