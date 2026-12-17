@@ -90,3 +90,58 @@ describe('GraphQL locale argument', () => {
     expect(api.findByID).toHaveBeenCalledWith(expect.objectContaining({ locale: 'xx' }))
   })
 })
+
+// Mutations took no locale: a create stored the bare value in the JSONB column (read null in
+// every locale) and answered with the raw `{ en: ... }` object, which a String cannot carry.
+describe('GraphQL mutation locale argument', () => {
+  function writeApi (): MockApi & { readonly create: ReturnType<typeof vi.fn>, readonly update: ReturnType<typeof vi.fn> } {
+    return {
+      ...mockApi(),
+      create: vi.fn().mockReturnValue(okAsync({ id: '1', title: { es: 'Hola' } })),
+      update: vi.fn().mockReturnValue(okAsync({ id: '1', title: { en: 'Hi', es: 'Hola' } }))
+    }
+  }
+
+  it('creates in the asked locale and answers with the document read in it', async () => {
+    const api = writeApi()
+    const result = await run(api, 'mutation { createPost(locale: "es", data: { title: "Hola" }) { id title } }')
+    expect(result.errors).toBeUndefined()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ collection: 'posts', locale: 'es' }))
+    expect(api.findByID).toHaveBeenCalledWith(expect.objectContaining({ collection: 'posts', id: '1', locale: 'es', includeDrafts: true }))
+    expect(result.data).toEqual({ createPost: { id: '1', title: 'Hola' } })
+  })
+
+  it('updates in the asked locale and answers with the document read in it', async () => {
+    const api = writeApi()
+    const result = await run(api, 'mutation { updatePost(id: "1", locale: "es", data: { title: "Hola" }) { title } }')
+    expect(result.errors).toBeUndefined()
+    expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ collection: 'posts', id: '1', locale: 'es' }))
+    expect(result.data).toEqual({ updatePost: { title: 'Hola' } })
+  })
+
+  it('writes in the default locale when the mutation names none', async () => {
+    const api = writeApi()
+    await run(api, 'mutation { createPost(data: { title: "Hi" }) { title } }')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ locale: 'en' }))
+  })
+
+  it('refuses an unknown locale without writing', async () => {
+    const api = writeApi()
+    const result = await run(api, 'mutation { createPost(locale: "xx", data: { title: "X" }) { title } }')
+    expect(result.errors?.[0]?.message).toBe('Invalid locale: xx')
+    expect(result.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT')
+    expect(api.create).not.toHaveBeenCalled()
+    const update = await run(api, 'mutation { updatePost(id: "1", locale: "xx", data: { title: "X" }) { title } }')
+    expect(update.errors?.[0]?.message).toBe('Invalid locale: xx')
+    expect(api.update).not.toHaveBeenCalled()
+  })
+
+  it('answers with the written document as it is when the app has no localization', async () => {
+    const api = writeApi()
+    api.create.mockReturnValue(okAsync({ id: '1', title: 'Plain' }))
+    const result = await run(api, 'mutation { createPost(data: { title: "Plain" }) { title } }', false)
+    expect(result.data).toEqual({ createPost: { title: 'Plain' } })
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ locale: undefined }))
+    expect(api.findByID).not.toHaveBeenCalled()
+  })
+})
