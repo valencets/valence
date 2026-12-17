@@ -130,6 +130,19 @@ describe('localized writes that name no locale', () => {
     expect((await stored('local-unknown')).title).toEqual({ en: 'Hello' })
   })
 
+  it('a locale map naming a locale that is not configured is refused, not stored as the default value', async () => {
+    const created = await app.cms.api.create({ collection: 'articles', data: { title: 'Hello', slug: 'local-typo' } })
+    const id = created.isOk() ? String(created.value.id) : ''
+    for (const title of [{ fr: 'Bonjour' }, { EN: 'Hello' }]) {
+      const updated = await app.cms.api.update({ collection: 'articles', id, data: { title } })
+      expect(updated.isErr() ? updated.error.code : 'stored').toBe('INVALID_INPUT')
+      const made = await app.cms.api.create({ collection: 'articles', data: { title, slug: 'local-typo-new' } })
+      expect(made.isErr() ? made.error.code : 'stored').toBe('INVALID_INPUT')
+    }
+    expect((await stored('local-typo')).title).toEqual({ en: 'Hello' })
+    expect(await stored('local-typo-new')).toBeUndefined()
+  })
+
   it('a REST POST and PATCH with no ?locale write the default locale', async () => {
     const post = await supertest(app.server).post('/api/articles').send({ title: 'Neu', slug: 'rest' })
     expect(post.status).toBe(201)
