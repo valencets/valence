@@ -155,8 +155,8 @@ function renderFocalPointUI (f: FieldConfig, storedPath: string, focalX: number,
   return `<div class="focal-point-selector" data-field="${escapeHtml(f.name)}">` +
     `<img src="/media/${escapeHtml(storedPath)}" class="focal-point-image" alt="">` +
     `<div class="focal-point-marker" style="left: ${focalX * 100}%; top: ${focalY * 100}%"></div>` +
-    `<input type="hidden" name="${escapeHtml(f.name)}_focalX" value="${focalX}">` +
-    `<input type="hidden" name="${escapeHtml(f.name)}_focalY" value="${focalY}">` +
+    `<input type="hidden" name="${escapeHtml(f.name)}_focalX" value="${escapeHtml(String(focalX))}">` +
+    `<input type="hidden" name="${escapeHtml(f.name)}_focalY" value="${escapeHtml(String(focalY))}">` +
     '</div>'
 }
 
@@ -168,7 +168,7 @@ function renderVariantThumbnails (sizes: Record<string, SizeVariant>): string {
   const thumbs = Object.entries(sizes).map(([name, meta]) =>
     '<div class="variant-thumb">' +
     `<img src="/media/${escapeHtml(meta.filename)}" alt="${escapeHtml(name)}" width="80">` +
-    `<span class="variant-label">${escapeHtml(name)} (${meta.width}\u00d7${meta.height})</span>` +
+    `<span class="variant-label">${escapeHtml(name)} (${escapeHtml(String(meta.width))}\u00d7${escapeHtml(String(meta.height))})</span>` +
     '</div>'
   ).join('')
   return `<div class="variant-thumbnails">${thumbs}</div>`

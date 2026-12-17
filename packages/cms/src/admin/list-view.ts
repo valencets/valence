@@ -104,7 +104,7 @@ function renderSelectFilter (args: ListViewArgs, f: SelectFieldConfig): string {
     return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
   }).join('')
   return `<label class="list-filter-label">${escapeHtml(f.label ?? f.name)}
-  <select name="${name}" class="form-select" data-autosubmit>
+  <select name="${escapeHtml(name)}" class="form-select" data-autosubmit>
     <option value="">All</option>
     ${options}
   </select>
@@ -178,7 +178,7 @@ function renderPagination (args: ListViewArgs): string {
   return `<nav class="pagination">
   ${first}
   ${prev}
-  <span class="pagination-info">Page ${p.page} of ${p.totalPages}</span>
+  <span class="pagination-info">Page ${escapeHtml(String(p.page))} of ${escapeHtml(String(p.totalPages))}</span>
   ${next}
   ${last}
 </nav>`
