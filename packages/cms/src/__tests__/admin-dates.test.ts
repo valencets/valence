@@ -148,6 +148,15 @@ describe('admin dates with the server west of UTC', () => {
     expect(rows).toContain('title2026-12-01T03:30:00.000ZLaunch')
   })
 
+  it('revision diff prints an array, group or JSON value as JSON, not [object Object]', () => {
+    const html = renderRevisionDiff('events', 'a1', 2,
+      { items: [{ label: 'A' }] as never },
+      { items: [{ label: 'B' }] as never })
+    const rows = html.split('</tr>').map(r => visibleText(r).trim().replaceAll('&quot;', '"'))
+    expect(rows).toContain('items[{"label":"A"}][{"label":"B"}]')
+    expect(html).not.toContain('[object Object]')
+  })
+
   it('revision diff without the fields prints values as stored', () => {
     const html = renderRevisionDiff('events', 'a1', 2, { starts: '2026-12-01T03:30:00.000Z' }, { starts: null })
     expect(html.split('</tr>').map(r => visibleText(r).trim())).toContain('starts2026-12-01T03:30:00.000Z')
