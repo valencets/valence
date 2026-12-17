@@ -12,7 +12,7 @@ import type { AccessArgs } from '../access/access-types.js'
 import { createQueryBuilder } from '../db/query-builder.js'
 import { CmsErrorCode, StatusCode } from '../schema/types.js'
 import { flattenFields } from '../schema/field-utils.js'
-import { applyFieldDefaults } from '../schema/field-defaults.js'
+import { applyFieldDefaults, fieldDefault } from '../schema/field-defaults.js'
 import { isValidIdentifier } from '../db/sql-sanitize.js'
 import { safeQuery } from '../db/safe-query.js'
 import { runHooks } from '../hooks/hook-runner.js'
@@ -233,7 +233,13 @@ function filterWriteAccess (
   for (const [key, value] of Object.entries(data)) {
     const fieldConfig = fields.find(f => f.name === key)
     const accessFn = operation === 'create' ? fieldConfig?.access?.create : fieldConfig?.access?.update
-    if (accessFn && !accessFn(context)) continue
+    if (accessFn && !accessFn(context)) {
+      // A create may not set this field, so it starts on its default rather than NULL;
+      // an update leaves the stored value alone
+      const fallback = operation === 'create' && fieldConfig !== undefined ? fieldDefault(fieldConfig) : undefined
+      if (fallback !== undefined) filtered[key] = fallback
+      continue
+    }
     filtered[key] = value
   }
   return filtered
