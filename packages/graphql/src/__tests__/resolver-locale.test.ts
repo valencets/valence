@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { graphql } from 'graphql'
-import { okAsync } from '@valencets/resultkit'
+import { errAsync, okAsync } from '@valencets/resultkit'
 import { generateGraphQLSchema } from '../schema-generator.js'
 import type { CollectionConfig, LocalApi, LocalizationConfig } from '@valencets/cms'
 
@@ -143,5 +143,22 @@ describe('GraphQL mutation locale argument', () => {
     expect(result.data).toEqual({ createPost: { title: 'Plain' } })
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ locale: undefined }))
     expect(api.findByID).not.toHaveBeenCalled()
+  })
+
+  // The write has landed when the read-back runs: an error there told the client the write failed
+  it('answers from the written document in the locale when the read-back fails', async () => {
+    const api = writeApi()
+    api.findByID.mockReturnValue(errAsync({ code: 'INTERNAL', message: 'connection lost' }))
+    const result = await run(api, 'mutation { updatePost(id: "1", locale: "es", data: { title: "Hola" }) { id title } }')
+    expect(result.errors).toBeUndefined()
+    expect(result.data).toEqual({ updatePost: { id: '1', title: 'Hola' } })
+  })
+
+  it('answers from the written document in the locale when the read-back finds nothing', async () => {
+    const api = writeApi()
+    api.findByID.mockReturnValue(okAsync(null))
+    const result = await run(api, 'mutation { createPost(locale: "es", data: { title: "Hola" }) { title } }')
+    expect(result.errors).toBeUndefined()
+    expect(result.data).toEqual({ createPost: { title: 'Hola' } })
   })
 })
