@@ -5,6 +5,7 @@ import { renderRevisionList } from '../admin/revision-view.js'
 import { renderEditView } from '../admin/edit-view.js'
 import { renderFieldInput } from '../admin/field-renderers.js'
 import { decodeAdminForm, toFormValue } from '../admin/form-body.js'
+import { formatDateValue } from '../admin/format-date.js'
 import { collection } from '../schema/collection.js'
 import { field } from '../schema/fields.js'
 
@@ -47,8 +48,16 @@ describe('admin dates with the server west of UTC', () => {
     const docs = [{ id: 'a1', title: 'Launch', starts: new Date('2026-12-01T00:00:00Z') }]
     const text = visibleText(renderListView({ col: eventsCol(), docs: docs as never[] }))
     expect(text).toContain('2026-12-01')
+    expect(text).not.toContain('00:00')
     expect(text).not.toContain('Nov 30')
     expect(text).not.toContain('GMT')
+  })
+
+  it('a date field at UTC midnight prints as the bare day; one second later it prints the time', () => {
+    expect(formatDateValue(new Date('2026-12-01T00:00:00Z'))).toBe('2026-12-01')
+    expect(formatDateValue('2026-12-01T00:00:00.000Z')).toBe('2026-12-01')
+    expect(formatDateValue(new Date('2026-12-01T00:00:01Z'))).toBe('2026-12-01 00:00:01 UTC')
+    expect(formatDateValue(new Date('2026-12-01T00:00:00.001Z'))).not.toBe('2026-12-01')
   })
 
   it('list shows a value with a time as UTC, the zone the admin labels', () => {
@@ -115,6 +124,7 @@ describe('admin dates with the server west of UTC', () => {
     })
     const text = visibleText(html)
     expect(text).toContain('2026-12-01')
+    expect(text).not.toContain('00:00 UTC')
     expect(text).not.toContain('GMT')
   })
 
