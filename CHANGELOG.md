@@ -134,7 +134,11 @@ a hook of yours that writes through `args.db` cannot deadlock with a tree write.
 rewrite more than 10,000 pages below it, is refused with a message saying so. A move that would
 put any page below it past 100 levels is refused too (REST 400, "moving it would put <id> deeper
 than 100 levels"); it used to succeed, and that page's next save then failed. Renames, which
-deepen nothing, still go through in a tree that is already too deep. Rows saved before
+deepen nothing, still go through in a tree that is already too deep; each page below is judged
+from its own stored trail, so a Local API caller cannot pass a move off as a rename by sending a
+long `breadcrumbs` value. The trail is the plugin's to write: a `breadcrumbs` value sent with a
+create or update is dropped before the write (a move sent with the page's new trail used to
+store it and leave the trails below unchanged). Rows saved before
 this version keep their old breadcrumbs until they or an ancestor are saved again. A localized
 label is read in the config's default locale, or, without text there, the first text stored
 (JSONB orders locale codes by length, then alphabetically).
@@ -179,8 +183,11 @@ emptied to `''` is still stored as `''`, and an empty password still keeps the c
 the admin, an optional select now has a "None" choice, chosen when nothing is stored; before, the
 browser picked the first option and saving the form stored it. A stored select value that is no
 longer among the options stays selected as "(not an option)", so saving the form unchanged is
-refused with the field's name instead of quietly storing None or the first option. OpenAPI
-marks the optional fields above (number included) `nullable`. To keep a value when a client
+refused with the field's name instead of quietly storing None or the first option; a
+multiselect does the same for each stored value no longer among its options (saving dropped it).
+An optional boolean takes `null` as no value too (REST answered 400 "expected boolean, received
+null"). OpenAPI marks the optional fields above (number and boolean included) `nullable`, and an
+optional select's `enum` lists `null`, as OpenAPI 3.0.3 needs for a strict validator to take it. To keep a value when a client
 leaves a field empty, leave the key out of the body.
 
 **@valencets/cms: a field's `defaultValue` is now applied on create.** It was declared and
@@ -188,7 +195,8 @@ documented but read by nothing: a create that left the field out stored `NULL` (
 `NOT NULL` of a required column), and the admin new form started empty. Now a create through the
 Local API, REST, GraphQL or the admin fills each field it leaves out (key absent or `undefined`)
 with its default, before `beforeValidate` hooks and validation, so a required field with a
-default may be left out. A value you send wins, `null` and `''` included: they keep the blank
+default may be left out. A field whose `access.create` refuses the caller gets its default, not
+the value sent. A value you send wins, `null` and `''` included: they keep the blank
 meaning above (no value on an optional field, `<field>: Required` on a required one). Updates
 never fill defaults. The admin new form starts each input on its default. In GraphQL a required
 field with a default is no longer non-null in the input type, and in OpenAPI it is no longer in
@@ -196,6 +204,12 @@ the input schema's `required` list and carries `default`. Fields inside row, tab
 are filled; children of group, array and blocks, and password fields, are not. A create that used
 to leave such a field `NULL` now stores the default (for example `valence init`'s `users.role`
 becomes `editor`); pass `null` to keep the old result.
+
+**@valencets/cms: a date and time with no zone is read as UTC by REST and the admin.** A `date`
+field sent as `2027-01-31T10:00` (or with a space for the `T`) used to be stored in the Node
+process's zone, 16:00 UTC on a server in Chicago; it is now stored as 10:00 UTC, as the admin's
+datetime inputs and `publish_at` already read it. A client that meant the server's local time
+must send the offset. The Local API and GraphQL still pass the value through as sent (Known gaps).
 
 ### Fixes and additions
 
@@ -381,17 +395,19 @@ becomes `editor`); pass `null` to keep the old result.
   JSONB column instead of `{ "en": "Neu" }`, on REST `POST /api/:collection`, the Local API and
   GraphQL mutations alike; the document then reads `null` for that field in every locale. Pass
   `?locale=` (REST) or `locale` (Local API). GraphQL mutations take no `locale` yet.
+- cms: with `fallback: false`, `?search=` (and the Local API `search`) still matches text in any
+  locale, so a row can come back with the searched field `null` in the locale asked for.
 - graphql: `update<Type>` uses the create input type, so a required field must be sent on
   every update, even one that changes another field.
-- cms: REST, GraphQL and the Local API read a zone-less date and time for a date field
+- cms: GraphQL and the Local API read a zone-less date and time for a date field
   (`2026-12-01T10:00`) in the Node process's zone (postgres.js passes it through `new Date()`):
-  on a server in Chicago it is stored as 16:00 UTC. A date alone, or a time with `Z` or an
-  offset, is stored as sent. Send a zone to be safe.
+  on a server in Chicago it is stored as 16:00 UTC. REST and the admin read it as UTC. A date
+  alone, or a time with `Z` or an offset, is stored as sent. Send a zone to be safe.
 - cms: blank values are checked by REST and the admin only. The Local API and GraphQL mutations
   run no field validation; a Local API create stores `''` in a required text.
 - cms: `defaultValue` is applied by the application, not the database: the generated DDL has no
   `DEFAULT`, so rows inserted with raw SQL, and existing rows when a column is added, get `NULL`.
-  Defaults inside group, array and blocks fields are not filled.
+  Defaults inside group, array and blocks fields are not filled, and nothing warns about one.
 - plugin-nested-docs: deleting a page leaves its children pointing at it. Their stored trail
   keeps it until the child is saved again, which drops it from the trail but keeps the parent id.
   Whether a delete should move children to the root, be refused, or stay as it is is open.

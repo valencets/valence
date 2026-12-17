@@ -49,7 +49,8 @@ src/
   Session cookies: `httpOnly; SameSite=Lax; Secure` (Secure follows transport). CSRF token on all admin forms, bound to the session (`admin/csrf-store.ts`).
 - **Dates in the admin:** a date field is a TIMESTAMPTZ that comes back as a `Date`. Never print it with
   `String()`, `toString` or `toLocaleString` (server zone): use `admin/format-date.ts` (`formatDateValue`,
-  `formatTimestamp`, `toDateInputValue`). The admin shows and reads every time in UTC. The e2e server
+  `formatTimestamp`, `toDateInputValue`). The admin shows and reads every time in UTC, and so does the
+  REST date schema (`validation/zod-generator.ts` adds `Z` to a zone-less time). The e2e server
   runs in America/Chicago (`tests/e2e/global-setup.ts`) so a zone slip shows up there.
 - Admin views are plain HTML strings — no template engine, no client framework. Interactivity comes from
   `@valencets/ui` components and `@valencets/reactive` signals.
@@ -57,6 +58,12 @@ src/
   `data-*` hook and add the listener in `admin/editor/` (wired from `admin-client.ts`):
   `list-controls-client.ts` (filter selects, locale selector, select all), `array-field-client.ts`
   (array rows), `blocks-client.ts`, `media-upload-client.ts`. `list-controls-client.test.ts` fails on an inline handler in the list view.
+
+- **Defaults and field access:** `applyFieldDefaults` (`schema/field-defaults.ts`) fills a create before
+  hooks; the Local API write filter then swaps a value whose `access.create` refuses the caller for the
+  field's default, so a field a create may not set starts on its default, not `NULL`.
+- A stored select or multiselect value that is no longer an option is rendered selected as
+  "(not an option)" (`admin/field-renderers.ts`), so saving the form unchanged is refused with the field's name.
 
 ## Adding a field type (7 steps, TDD each)
 

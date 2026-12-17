@@ -11,6 +11,9 @@ turns and concurrent opposite moves cannot both pass. It goes first, ahead of th
 `beforeChange` hooks: a user hook that wrote a row through `args.db` and then waited for the lock
 would deadlock with a tree write (tests/integration/nested-docs-lock-order.integration.test.ts). Limits: 100 levels, 10,000 rewritten
 descendants, each refused with its own message. The 100-level check also runs on every page the
-rewrite walks when the save lengthens the page's own trail (a first save or a move down), so a
-move never leaves a page below it that cannot save; it adds no query. A localized label is read in
+rewrite walks whose new trail is past the limit and longer than the trail stored on that page's
+own row (never the saved page's data, which the caller sends), so a move never leaves a page below
+it that cannot save, and a rename still goes through in a tree already too deep; it adds no query.
+The `beforeChange` lock hook also drops a `breadcrumbs` value from the write: only the plugin
+writes it, so the trail `afterChange` sees is the one stored before the write. A localized label is read in
 `config.localization.defaultLocale` first. No runtime service beyond those hooks. Repo-wide rules: root `AGENTS.md`.
