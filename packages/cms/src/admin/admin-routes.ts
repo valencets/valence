@@ -196,7 +196,7 @@ export function createAdminRoutes (
   const localization = options.localization
   // No `fallback` option on purpose: the admin list always shows the default locale's value
   // where a translation is missing, so an editor can still find and open the untranslated row.
-  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale)
+  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale, { locales: localization?.locales.map(l => l.code) })
   const localeCodes = new Set(localization?.locales.map(l => l.code) ?? [])
   const csrf = createAdminCsrfStore()
   const loginLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 900_000 })

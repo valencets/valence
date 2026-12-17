@@ -96,7 +96,7 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
     }
   }
 
-  const api = createLocalApi(config.db, collections, globals, config.localization?.defaultLocale, { fallback: config.localization?.fallback })
+  const api = createLocalApi(config.db, collections, globals, config.localization?.defaultLocale, { fallback: config.localization?.fallback, locales: config.localization?.locales.map(l => l.code) })
   const restRoutes = createRestRoutes(config.db, collections, globals, config.localization)
   const adminRoutes = createAdminRoutes(config.db, collections, { requireAuth: config.requireAuth, telemetryPool: config.telemetryPool, telemetrySiteId: config.telemetrySiteId, sessionMaxAge: config.sessionMaxAge, headTags: config.headTags, localization: config.localization })
 

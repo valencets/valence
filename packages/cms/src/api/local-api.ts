@@ -187,15 +187,28 @@ function applyFieldAfterRead (
   return result
 }
 
+// A value written with no locale that already names its locales ({ en: 'Hello', es: 'Hola' }):
+// a plain object whose keys are all configured locale codes. Anything else is one locale's value.
+function isLocaleValues (value: unknown, localeCodes: ReadonlySet<string> | undefined): boolean {
+  if (localeCodes === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return false
+  const keys = Object.keys(value)
+  return keys.length > 0 && keys.every(k => localeCodes.has(k))
+}
+
+/** `keepLocaleValues`: the configured locale codes, when no locale was asked for and a value
+ *  that already names its locales is stored as it is. */
 function wrapLocalizedFields (
   data: DocumentData,
   fields: readonly FieldConfig[],
-  locale: string
+  locale: string,
+  keepLocaleValues?: ReadonlySet<string>
 ): DocumentData {
   const localizedNames = new Set(flattenFields(fields).filter(f => f.localized).map(f => f.name))
   const wrapped: Record<string, SqlValue | { readonly [locale: string]: SqlValue }> = {}
   for (const [key, value] of Object.entries(data)) {
-    if (localizedNames.has(key) && value !== null && value !== undefined) {
+    if (localizedNames.has(key) && value !== null && value !== undefined && !isLocaleValues(value, keepLocaleValues)) {
       // An object, not a JSON string: the driver serializes JSONB parameters itself, so a
       // string would be stored as a JSON string and a later locale merge would make an array.
       wrapped[key] = { [locale]: value }
@@ -251,7 +264,8 @@ function mergeLocalizedUpdate (
   id: string,
   data: DocumentData,
   localizedNames: ReadonlySet<string>,
-  locale: string
+  locale: string,
+  keepLocaleValues?: ReadonlySet<string>
 ): ResultAsync<DocumentRow, CmsError> {
   if (!isValidIdentifier(slug)) {
     return errAsync({ code: CmsErrorCode.INVALID_INPUT, message: `Invalid collection slug: ${slug}` })
@@ -268,7 +282,11 @@ function mergeLocalizedUpdate (
       return errAsync({ code: CmsErrorCode.INVALID_INPUT, message: `Invalid field name: ${key}` })
     }
     paramIdx++
-    if (localizedNames.has(key)) {
+    if (localizedNames.has(key) && isLocaleValues(value, keepLocaleValues)) {
+      // Merged locale by locale, so the locales the value does not name are kept
+      setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || $${paramIdx}::text::jsonb`)
+      params.push(JSON.stringify(value))
+    } else if (localizedNames.has(key)) {
       setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || jsonb_build_object('${locale}', $${paramIdx}::text)::jsonb`)
       params.push(value)
     } else {
@@ -319,15 +337,23 @@ function mapTxError (e: unknown): CmsError {
 /**
  * `options.fallback` (default true, from `localization.fallback`): a localized read in a
  * locale with no value gets the default locale's value; false gets null.
+ *
+ * With a `defaultLocale`, a create or update that names no locale writes localized fields in
+ * the default locale. A value that already names its locales (`{ en: 'Hello', es: 'Hola' }`,
+ * keys from `options.locales`, default just `defaultLocale`) is stored as it is on create and
+ * merged into the stored locales on update.
  */
 export function createLocalApi (
   pool: DbPool,
   collections: CollectionRegistry,
   globals: GlobalRegistry,
   defaultLocale?: string,
-  options?: { readonly fallback?: boolean | undefined }
+  options?: { readonly fallback?: boolean | undefined, readonly locales?: readonly string[] | undefined }
 ): LocalApi {
   const readOptions = { fallback: options?.fallback }
+  const localeCodes: ReadonlySet<string> | undefined = defaultLocale === undefined
+    ? undefined
+    : new Set(options?.locales ?? [defaultLocale])
   const qb = createQueryBuilder(pool, collections, defaultLocale, readOptions)
 
   function applyReadFilter (doc: DocumentRow, collectionSlug: string): DocumentRow {
@@ -450,8 +476,11 @@ export function createLocalApi (
 
             const changedData = await unwrapTx(runBeforeChange(ctx, createData))
             const filteredData = applyWriteFilter(changedData as DocumentData, args.collection, 'create')
-            // Wrapped last, as update merges last: the hooks see the value written, not { [locale]: value }
-            const insertData = args.locale ? wrapLocalizedFields(filteredData, fields, args.locale) : filteredData
+            // Wrapped last, as update merges last: the hooks see the value written, not { [locale]: value }.
+            // No locale means the default one: a bare value in the JSONB column read null in every locale.
+            const insertData = args.locale
+              ? wrapLocalizedFields(filteredData, fields, args.locale)
+              : defaultLocale !== undefined ? wrapLocalizedFields(filteredData, fields, defaultLocale, localeCodes) : filteredData
             const result = await unwrapTx(txQb.query(args.collection).insert(insertData))
             const afterResult = await unwrapTx(runAfterChange(ctx, result, result.id))
             return applyReadFilter(afterResult, args.collection)
@@ -480,7 +509,9 @@ export function createLocalApi (
       data = applyWriteFilter(data, args.collection, 'update')
 
       const localizedNames = new Set(flattenFields(col.value.fields).filter(f => f.localized).map(f => f.name))
-      const mergeLocale = localizedNames.size > 0 ? args.locale : undefined
+      // No locale means the default one; replacing the column would drop the other locales
+      const mergeLocale = localizedNames.size > 0 ? args.locale ?? defaultLocale : undefined
+      const keepLocaleValues = args.locale === undefined ? localeCodes : undefined
 
       const executeUpdate = (updateData: DocumentData): ResultAsync<DocumentRow, CmsError> =>
         ResultAsync.fromPromise(
@@ -490,7 +521,7 @@ export function createLocalApi (
             // With a locale, localized columns merge that one locale into their JSONB; the hooks
             // around the write are the same either way.
             const write = (writeData: DocumentData): ResultAsync<DocumentRow, CmsError> => mergeLocale
-              ? mergeLocalizedUpdate(txPool, col.value.slug, args.id, writeData, localizedNames, mergeLocale)
+              ? mergeLocalizedUpdate(txPool, col.value.slug, args.id, writeData, localizedNames, mergeLocale, keepLocaleValues)
               : txQb.query(args.collection).includeDrafts().where('id', args.id).update(writeData)
 
             const ctx: WriteHookContext = { col: col.value, id: args.id, db: createHookDb(txQb, txPool) }

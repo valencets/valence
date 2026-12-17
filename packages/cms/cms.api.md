@@ -374,6 +374,7 @@ export function createGlobalRegistry(): GlobalRegistry;
 // @public
 export function createLocalApi(pool: DbPool, collections: CollectionRegistry, globals: GlobalRegistry, defaultLocale?: string, options?: {
     readonly fallback?: boolean | undefined;
+    readonly locales?: readonly string[] | undefined;
 }): LocalApi;
 
 // @public (undocumented)

@@ -295,7 +295,7 @@ export function createRestRoutes (
   globals: GlobalRegistry,
   localization?: LocalizationParam
 ): Map<string, RestRouteEntry> {
-  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale, { fallback: localization?.fallback })
+  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale, { fallback: localization?.fallback, locales: localization?.locales.map(l => l.code) })
   const routes = new Map<string, RestRouteEntry>()
   const validLocaleCodes = localization
     ? new Set(localization.locales.map(l => l.code))
