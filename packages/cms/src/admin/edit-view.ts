@@ -114,7 +114,8 @@ function resolveFieldValue (raw: string | number | boolean | Date | null | undef
   if (localized && localeConfig && raw !== null && raw !== undefined) {
     const parsed = typeof raw === 'string' ? safeParseJson(raw) : raw
     if (parsed !== null && typeof parsed === 'object' && !(parsed instanceof Date)) {
-      return String((parsed as Record<string, string>)[localeConfig.currentLocale] ?? '')
+      // toFormValue, not String: a group or array value is an object, which String() made "[object Object]"
+      return toFormValue((parsed as { readonly [key: string]: unknown })[localeConfig.currentLocale])
     }
     return String(raw ?? '')
   }
