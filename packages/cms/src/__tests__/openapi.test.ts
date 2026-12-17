@@ -301,7 +301,21 @@ describe('generateOpenApiSpec()', () => {
       const spec = generateOpenApiSpec(registry)
       const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
 
-      expect(props.status).toEqual({ type: 'string', enum: ['draft', 'published'], nullable: true })
+      // OpenAPI 3.0.3: with an enum, nullable lets null through only when null is in the enum
+      expect(props.status).toEqual({ type: 'string', enum: ['draft', 'published', null], nullable: true })
+    })
+
+    it('keeps null out of the enum of a required select', () => {
+      const registry = makeRegistry(
+        collection({
+          slug: 'items',
+          fields: [field.select({ name: 'status', required: true, options: [{ label: 'Draft', value: 'draft' }] })]
+        })
+      )
+      const spec = generateOpenApiSpec(registry)
+      const props = spec.components.schemas.items?.properties as Record<string, Record<string, unknown>>
+
+      expect(props.status).toEqual({ type: 'string', enum: ['draft'] })
     })
 
     it('maps multiselect fields to array with enum items', () => {
