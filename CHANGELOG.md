@@ -475,6 +475,9 @@ Invalid JSON`.
 - cms: a `json` field takes the value itself (an array, object, number or boolean) as well as JSON
   text, over REST, the admin's validator and the Local API; REST refused anything but text. A
   `date` field passed to the Local API as a `Date` is written as its UTC time.
+- cms: the admin escapes a select field's name in the list filter, the page numbers in the list
+  pagination, a media field's stored focal point and its variant widths and heights. They were
+  printed raw; for the numbers and identifier names they hold in normal use the page is unchanged.
 
 ### Known gaps
 
