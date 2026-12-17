@@ -32,6 +32,7 @@ import type {
 } from '@valencets/cms'
 import { flattenFields } from '@valencets/cms'
 import { buildCollectionResolvers } from './resolver-builder.js'
+import type { CollectionResolverOptions } from './resolver-builder.js'
 
 export function singularize (slug: string): string {
   if (slug.endsWith('ies')) return slug.slice(0, -3) + 'y'
@@ -321,7 +322,8 @@ function buildQueryFields (
       {
         type: objectType,
         args: {
-          id: { type: new GraphQLNonNull(GraphQLString) }
+          id: { type: new GraphQLNonNull(GraphQLString) },
+          locale: { type: GraphQLString }
         }
       },
       collectionResolvers?.[singular]
@@ -386,7 +388,8 @@ function buildMutationFields (
 
 export function generateGraphQLSchema (
   collections: readonly CollectionConfig[],
-  api?: LocalApi
+  api?: LocalApi,
+  options?: CollectionResolverOptions
 ): GraphQLSchema {
   const typeMap = buildCollectionTypes(collections)
 
@@ -394,7 +397,7 @@ export function generateGraphQLSchema (
   let mutationResolverMap: Record<string, ResolverRecord> | undefined
 
   if (api !== undefined) {
-    const collectionResolvers = buildCollectionResolvers(api, collections)
+    const collectionResolvers = buildCollectionResolvers(api, collections, options)
     queryResolverMap = {}
     mutationResolverMap = {}
     for (const [slug, resolvers] of Object.entries(collectionResolvers)) {

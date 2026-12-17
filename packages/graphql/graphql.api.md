@@ -12,14 +12,20 @@ import type { GraphQLOutputType } from 'graphql';
 import { GraphQLSchema } from 'graphql';
 import type { IncomingMessage } from 'node:http';
 import type { LocalApi } from '@valencets/cms';
+import type { LocalizationConfig } from '@valencets/cms';
 import type { RestRouteEntry } from '@valencets/cms';
 import type { ServerResponse } from 'node:http';
 
 // @public (undocumented)
-export function buildCollectionResolvers(api: LocalApi, collections: readonly CollectionConfig[]): Record<string, CollectionResolvers>;
+export function buildCollectionResolvers(api: LocalApi, collections: readonly CollectionConfig[], options?: CollectionResolverOptions): Record<string, CollectionResolvers>;
 
 // @public (undocumented)
 export function capitalize(str: string): string;
+
+// @public
+export interface CollectionResolverOptions {
+    readonly localization?: LocalizationConfig | undefined;
+}
 
 // @public (undocumented)
 export interface CollectionResolvers {
@@ -39,7 +45,7 @@ export function createGraphQLRoutes(cms: CmsInstance): Map<string, RestRouteEntr
 export function fieldToGraphQLType(field: FieldConfig): GraphQLOutputType;
 
 // @public (undocumented)
-export function generateGraphQLSchema(collections: readonly CollectionConfig[], api?: LocalApi): GraphQLSchema;
+export function generateGraphQLSchema(collections: readonly CollectionConfig[], api?: LocalApi, options?: CollectionResolverOptions): GraphQLSchema;
 
 // @public (undocumented)
 export interface GraphQLContext {

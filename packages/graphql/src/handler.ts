@@ -92,7 +92,7 @@ export function createGraphQLHandler (schema: GraphQLSchema): (req: IncomingMess
 }
 
 export function createGraphQLRoutes (cms: CmsInstance): Map<string, RestRouteEntry> {
-  const schema = generateGraphQLSchema(cms.collections.getAll(), cms.api)
+  const schema = generateGraphQLSchema(cms.collections.getAll(), cms.api, { localization: cms.localization })
   const handler = createGraphQLHandler(schema)
 
   const routeEntry: RestRouteEntry = {

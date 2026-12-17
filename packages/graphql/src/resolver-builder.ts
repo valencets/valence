@@ -5,7 +5,7 @@ import { GraphQLError } from 'graphql'
 import type { GraphQLFieldResolver } from 'graphql'
 import type { IncomingMessage } from 'node:http'
 import type { LocalApi, DocumentRow } from '@valencets/cms'
-import type { CollectionConfig } from '@valencets/cms'
+import type { CollectionConfig, LocalizationConfig } from '@valencets/cms'
 import type { PaginatedResult } from '@valencets/cms'
 import { singularize, capitalize } from './schema-generator.js'
 
@@ -29,6 +29,13 @@ interface ListArgs {
 
 interface SingleArgs {
   readonly id: string
+  readonly locale?: string | undefined
+}
+
+/** What the resolvers need to know beyond the Local API. */
+export interface CollectionResolverOptions {
+  /** The configured locales: a `locale` argument outside them is refused, and a read with none uses `defaultLocale`. */
+  readonly localization?: LocalizationConfig | undefined
 }
 
 interface CreateArgs {
@@ -66,17 +73,32 @@ function clampInt (value: number | undefined, fallback: number, min: number, max
   return Math.min(Math.max(min, Math.trunc(value)), max)
 }
 
+// Same check and message as REST's `?locale=`. Left out, a localized collection reads in the
+// default locale: a GraphQL String cannot carry the stored `{ en: ... }` object, so a read
+// with no locale returned null and an error for every localized field. Without a known
+// localization the argument passes through unchecked, as before.
+function resolveLocale (locale: string | null | undefined, localization: LocalizationConfig | undefined): string | undefined {
+  if (localization === undefined) return locale ?? undefined
+  if (locale === undefined || locale === null) return localization.defaultLocale
+  if (!localization.locales.some(l => l.code === locale)) {
+    throw new GraphQLError(`Invalid locale: ${locale}`, { extensions: { code: 'BAD_USER_INPUT' } })
+  }
+  return locale
+}
+
 function buildListResolver (
   api: LocalApi,
-  slug: string
+  slug: string,
+  localization: LocalizationConfig | undefined
 ): GraphQLFieldResolver<unknown, unknown> {
   return async (_source, args: ListArgs) => {
+    const locale = resolveLocale(args.locale, localization)
     const findArgs: Parameters<LocalApi['find']>[0] = {
       collection: slug,
       page: clampInt(args.page, 1, 1, Number.MAX_SAFE_INTEGER),
       perPage: clampInt(args.limit, DEFAULT_PER_PAGE, 1, MAX_PER_PAGE),
       search: args.search,
-      locale: args.locale,
+      locale,
       orderBy: buildOrderBy(args.sort, args.dir)
     }
     const result = await api.find(findArgs)
@@ -89,10 +111,12 @@ function buildListResolver (
 
 function buildSingleResolver (
   api: LocalApi,
-  slug: string
+  slug: string,
+  localization: LocalizationConfig | undefined
 ): GraphQLFieldResolver<unknown, unknown> {
   return async (_source, args: SingleArgs) => {
-    const result = await api.findByID({ collection: slug, id: args.id })
+    const locale = resolveLocale(args.locale, localization)
+    const result = await api.findByID({ collection: slug, id: args.id, locale })
     return result.match(
       (doc) => doc,
       (error) => { throw new GraphQLError(error.message) }
@@ -154,7 +178,8 @@ function buildDeleteResolver (
 
 export function buildCollectionResolvers (
   api: LocalApi,
-  collections: readonly CollectionConfig[]
+  collections: readonly CollectionConfig[],
+  options: CollectionResolverOptions = {}
 ): Record<string, CollectionResolvers> {
   const result: Record<string, CollectionResolvers> = {}
 
@@ -165,8 +190,8 @@ export function buildCollectionResolvers (
 
     result[slug] = {
       queries: {
-        [slug]: buildListResolver(api, slug),
-        [singular]: buildSingleResolver(api, slug),
+        [slug]: buildListResolver(api, slug, options.localization),
+        [singular]: buildSingleResolver(api, slug, options.localization),
         [`${slug}Count`]: buildCountResolver(api, slug)
       },
       mutations: {
