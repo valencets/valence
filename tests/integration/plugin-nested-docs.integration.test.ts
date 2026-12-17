@@ -152,6 +152,19 @@ describe('plugin-nested-docs breadcrumbs in real Postgres', () => {
     expect(leaf.status).toBe(200)
   }, 60_000)
 
+  it('refuses that move through the Local API too, when the caller sends a long trail with it', async () => {
+    const a = await seedChain('A', 60, null)
+    const b = await seedChain('B', 42, null)
+    const sent = Array.from({ length: 150 }, (_, i) => ({ id: randomUUID(), label: `X${i}` }))
+    const moved = await app.cms.api.update({ collection: 'pages', id: b[0]!, data: { parent: a[59]!, breadcrumbs: sent } })
+    expect(moved.isErr()).toBe(true)
+    expect(moved.isErr() ? moved.error.message : '').toMatch(/deeper than 100 levels/)
+    const rows = await pool.sql.unsafe('SELECT parent FROM "pages" WHERE id = $1', [b[0]!])
+    expect(rows[0]?.parent).toBeNull()
+    const leaf = await request.patch(`/api/pages/${b[41]!}`).set('Content-Type', 'application/json').send({ title: 'Leaf' })
+    expect(leaf.status).toBe(200)
+  }, 60_000)
+
   it('allows a move that puts the deepest page exactly 100 levels down, and that page still saves', async () => {
     const a = await seedChain('A', 60, null)
     const b = await seedChain('B', 41, null)
