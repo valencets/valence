@@ -12,6 +12,11 @@ interface RevisionSummary {
 
 type DiffData = Record<string, string | number | boolean | null>
 
+// A stored document also holds arrays, groups and JSON; the row type above predates that
+function asText (value: unknown): string {
+  return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value)
+}
+
 export function renderRevisionList (collectionSlug: string, documentId: string, revisions: readonly RevisionSummary[]): string {
   const safeSlug = escapeHtml(collectionSlug)
   const safeId = escapeHtml(documentId)
@@ -33,10 +38,11 @@ export function renderRevisionList (collectionSlug: string, documentId: string, 
 </table>`
 }
 
-// A snapshot holds a date as JSON's ISO text; print it the way the list does
+// A snapshot holds a date as JSON's ISO text; print it the way the list does, and
+// structured values as JSON
 function diffValue (value: DiffData[string] | undefined, isDate: boolean): string {
   if (value === null || value === undefined) return ''
-  return isDate && typeof value === 'string' && value !== '' ? formatDateValue(value) : String(value)
+  return isDate && typeof value === 'string' && value !== '' ? formatDateValue(value) : asText(value)
 }
 
 /** The before/after table of one revision; `fields` lets date fields print in UTC like the list. */
