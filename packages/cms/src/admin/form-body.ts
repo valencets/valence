@@ -1,6 +1,7 @@
 import { fromThrowable } from '@valencets/resultkit'
 import type { FieldConfig } from '../schema/field-types.js'
 import { flattenFields } from '../schema/field-utils.js'
+import { fromDateInputValue, toDateInputValue } from './format-date.js'
 
 /** A value decoded from an admin form post: a string, or JSON for structured fields. */
 export type AdminFormValue =
@@ -56,7 +57,14 @@ function decodeGroup (field: FieldConfig, params: URLSearchParams, key: string):
   return raw === undefined || raw === '' ? undefined : decodeJson(raw)
 }
 
+// A stored time of day comes back from a datetime-local input, read as UTC
+function decodeDate (_field: FieldConfig, params: URLSearchParams, key: string): AdminFormValue | undefined {
+  const raw = lastValue(params, key)
+  return raw === undefined ? undefined : fromDateInputValue(raw)
+}
+
 const DECODERS: Readonly<Record<string, FieldDecoder>> = Object.freeze({
+  date: decodeDate,
   multiselect: decodeMultiselect,
   array: decodeJsonList,
   blocks: decodeJsonList,
@@ -92,11 +100,11 @@ export function decodeAdminForm (fields: readonly FieldConfig[], params: URLSear
 
 /**
  * The string the admin form renders for a stored or decoded value: JSON for arrays and
- * objects, YYYY-MM-DD for dates, '' for null.
+ * objects, YYYY-MM-DD for dates (with THH:MM in UTC when they have a time), '' for null.
  */
 export function toFormValue (raw: unknown): string {
   if (raw === null || raw === undefined) return ''
-  if (raw instanceof Date) return raw.toISOString().slice(0, 10)
+  if (raw instanceof Date) return toDateInputValue(raw)
   if (typeof raw === 'object') return JSON.stringify(raw)
   return String(raw)
 }

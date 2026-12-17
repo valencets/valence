@@ -34,3 +34,25 @@ export function formatDateValue (value: Date | string): string {
   const iso = date.toISOString()
   return iso.slice(11, 23) === '00:00:00.000' ? iso.slice(0, 10) : formatTimestamp(date)
 }
+
+const ZONELESS_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/
+
+/**
+ * The value for the admin's date input: `YYYY-MM-DD` for a day, or a zone-less UTC
+ * `YYYY-MM-DDTHH:MM[:SS]` for a datetime-local input when the value has a time of day.
+ * Text that is not a date (what an editor typed, shown back after a failed save) passes through.
+ */
+export function toDateInputValue (value: Date | string): string {
+  // A day, a value already in input form, or text that is no date at all
+  if (typeof value === 'string' && (ZONELESS_DATE_TIME.test(value) || !ISO_WITH_TIME.test(value))) return value
+  const date = toDate(value)
+  if (date === null) return String(value)
+  const iso = date.toISOString()
+  if (iso.slice(11, 23) === '00:00:00.000') return iso.slice(0, 10)
+  return `${iso.slice(0, 10)}T${utcTime(iso)}`
+}
+
+/** A datetime-local value posted for a date field carries no zone; the admin means UTC. */
+export function fromDateInputValue (value: string): string {
+  return ZONELESS_DATE_TIME.test(value) ? `${value}Z` : value
+}

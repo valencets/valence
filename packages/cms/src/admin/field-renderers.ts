@@ -2,6 +2,7 @@ import { fromThrowable } from '@valencets/resultkit'
 import type { FieldConfig } from '../schema/field-types.js'
 import { escapeHtml } from './escape.js'
 import { toFormValue } from './form-body.js'
+import { toDateInputValue } from './format-date.js'
 import { flattenFields } from '../schema/field-utils.js'
 
 export interface RelationOption {
@@ -92,9 +93,16 @@ function renderSelect (f: FieldConfig, value: string): string {
   return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}">${emptyOpt}${staleOpt}${options}</select></label>`
 }
 
+// A date with a time of day gets a datetime-local input in UTC, as publish at does, so
+// saving the form does not cut it to midnight. step="1" keeps stored seconds.
 function renderDateInput (f: FieldConfig, value: string): string {
   const req = f.required ? ' required' : ''
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input class="form-input" type="date" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"${req}></label>`
+  const inputValue = toDateInputValue(value)
+  const withTime = inputValue.includes('T')
+  const type = withTime ? 'datetime-local' : 'date'
+  const step = withTime && inputValue.length > 16 ? ' step="1"' : ''
+  const zone = withTime ? ' (UTC)' : ''
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}${zone}</span><input class="form-input" type="${type}" name="${escapeHtml(f.name)}" value="${escapeHtml(inputValue)}"${step}${req}></label>`
 }
 
 function renderRichtextEditor (f: FieldConfig, value: string): string {

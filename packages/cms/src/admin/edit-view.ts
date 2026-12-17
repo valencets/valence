@@ -118,9 +118,7 @@ function resolveFieldValue (raw: string | number | boolean | Date | null | undef
     }
     return String(raw ?? '')
   }
-  return raw instanceof Date
-    ? raw.toISOString().slice(0, 10)
-    : String(raw ?? '')
+  return raw instanceof Date ? toFormValue(raw) : String(raw ?? '')
 }
 
 /** Renders the inner HTML of the form-fields container for a given set of form values.
