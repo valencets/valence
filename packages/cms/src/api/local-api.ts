@@ -13,7 +13,7 @@ import { createQueryBuilder } from '../db/query-builder.js'
 import { CmsErrorCode, StatusCode } from '../schema/types.js'
 import { flattenFields } from '../schema/field-utils.js'
 import { applyFieldDefaults, fieldDefault } from '../schema/field-defaults.js'
-import { isValidIdentifier } from '../db/sql-sanitize.js'
+import { getValidFieldNames, isAllowedField, isValidIdentifier } from '../db/sql-sanitize.js'
 import { safeQuery } from '../db/safe-query.js'
 import { runHooks } from '../hooks/hook-runner.js'
 import { runFieldHooks } from '../hooks/field-hook-runner.js'
@@ -260,13 +260,16 @@ function filterWriteAccess (
 
 function mergeLocalizedUpdate (
   pool: DbPool,
-  slug: string,
+  col: CollectionConfig,
   id: string,
   data: DocumentData,
-  localizedNames: ReadonlySet<string>,
   locale: string,
   keepLocaleValues?: ReadonlySet<string>
 ): ResultAsync<DocumentRow, CmsError> {
+  const slug = col.slug
+  const localizedNames = new Set(flattenFields(col.fields).filter(f => f.localized).map(f => f.name))
+  // The same names the plain update allows, so an unknown field is refused here, not by Postgres
+  const allowedFields = getValidFieldNames(col)
   if (!isValidIdentifier(slug)) {
     return errAsync({ code: CmsErrorCode.INVALID_INPUT, message: `Invalid collection slug: ${slug}` })
   }
@@ -278,7 +281,7 @@ function mergeLocalizedUpdate (
   let paramIdx = 0
 
   for (const [key, value] of Object.entries(data)) {
-    if (!isValidIdentifier(key)) {
+    if (!isAllowedField(key, allowedFields)) {
       return errAsync({ code: CmsErrorCode.INVALID_INPUT, message: `Invalid field name: ${key}` })
     }
     paramIdx++
@@ -521,7 +524,7 @@ export function createLocalApi (
             // With a locale, localized columns merge that one locale into their JSONB; the hooks
             // around the write are the same either way.
             const write = (writeData: DocumentData): ResultAsync<DocumentRow, CmsError> => mergeLocale
-              ? mergeLocalizedUpdate(txPool, col.value.slug, args.id, writeData, localizedNames, mergeLocale, keepLocaleValues)
+              ? mergeLocalizedUpdate(txPool, col.value, args.id, writeData, mergeLocale, keepLocaleValues)
               : txQb.query(args.collection).includeDrafts().where('id', args.id).update(writeData)
 
             const ctx: WriteHookContext = { col: col.value, id: args.id, db: createHookDb(txQb, txPool) }
