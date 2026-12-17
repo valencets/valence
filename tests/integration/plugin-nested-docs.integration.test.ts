@@ -165,6 +165,16 @@ describe('plugin-nested-docs breadcrumbs in real Postgres', () => {
     expect(leaf.status).toBe(200)
   }, 60_000)
 
+  it('a Local API move sent with the moved page\'s new trail still rewrites the trails below it', async () => {
+    const home = await create('Home')
+    const docs = await create('Docs')
+    const install = await create('Install', docs.id)
+    const sent = [{ id: home.id, label: 'Home' }, { id: docs.id, label: 'Docs' }]
+    const moved = await app.cms.api.update({ collection: 'pages', id: docs.id, data: { parent: home.id, breadcrumbs: sent } })
+    expect(moved.isOk()).toBe(true)
+    expect(await storedTrail(install.id)).toEqual([...sent, { id: install.id, label: 'Install' }])
+  })
+
   it('allows a move that puts the deepest page exactly 100 levels down, and that page still saves', async () => {
     const a = await seedChain('A', 60, null)
     const b = await seedChain('B', 41, null)
