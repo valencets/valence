@@ -148,6 +148,18 @@ describe('generateZodSchema()', () => {
     expect(out('2027-01-31T10:00:00Z')).toBe('2027-01-31T10:00:00Z')
   })
 
+  // Without a zone the write read it in the server's zone; the admin and publish_at mean UTC
+  it('reads a date and time with no zone as UTC', () => {
+    const schema = generateZodSchema([field.date({ name: 'at', required: true })])
+    const out = (at: string): unknown => {
+      const result = schema.safeParse({ at })
+      return result.success ? result.data.at : undefined
+    }
+    expect(out('2027-01-31T10:00')).toBe('2027-01-31T10:00Z')
+    expect(out('2027-01-31T10:00:30.25')).toBe('2027-01-31T10:00:30.25Z')
+    expect(out('2027-01-31 10:00')).toBe('2027-01-31T10:00Z')
+  })
+
   it('validates slug fields as strings', () => {
     const fields: readonly FieldConfig[] = [
       field.slug({ name: 'slug', required: true })

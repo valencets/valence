@@ -168,3 +168,13 @@ describe('admin prints stored dates as stored, with the server in Chicago', () =
     expect(await startsOf(id)).toBe('2026-12-01T03:30:00.000Z')
   })
 })
+
+describe('REST reads a date and time with no zone as UTC, with the server in Chicago', () => {
+  it('stores 2027-01-31T10:00 as 10:00 UTC, not 10:00 in Chicago', async () => {
+    const res = await request.post('/api/events').set('Content-Type', 'application/json')
+      .send({ title: 'Launch', starts: '2027-01-31T10:00' })
+
+    expect(res.status).toBe(201)
+    expect(await startsOf(String(res.body.id))).toBe('2027-01-31T10:00:00.000Z')
+  })
+})
