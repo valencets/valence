@@ -50,6 +50,10 @@ describe('defineConfig localization', () => {
   })
 })
 
+// The same block as `localization`, written out as config source; a fixed string
+// rather than generated code, so the test writes no code built from a value.
+const LOCALIZATION_SOURCE = "{ defaultLocale: 'en', locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }], fallback: true }"
+
 describe('loadUserConfig localization', () => {
   let dir = ''
 
@@ -61,7 +65,7 @@ describe('loadUserConfig localization', () => {
 
   it('passes localization through from valence.config.ts', async () => {
     dir = mkdtempSync(join(tmpdir(), 'valence-locale-cfg-'))
-    writeFileSync(join(dir, 'valence.config.ts'), `export default { isOk: () => true, value: { collections: [], server: {}, localization: ${JSON.stringify(localization)} } }\n`)
+    writeFileSync(join(dir, 'valence.config.ts'), `export default { isOk: () => true, value: { collections: [], server: {}, localization: ${LOCALIZATION_SOURCE} } }\n`)
     vi.spyOn(process, 'cwd').mockReturnValue(dir)
     const loaded = await loadUserConfig()
     expect(loaded?.localization).toEqual(localization)
