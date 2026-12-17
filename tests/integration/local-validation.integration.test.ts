@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { createServer } from 'node:http'
+import type { Server } from 'node:http'
+import supertest from 'supertest'
+import { createGraphQLRoutes } from '@valencets/graphql'
 import { createPool, closePool } from '@valencets/db'
 import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
@@ -22,7 +26,8 @@ const tasks = collection({
     field.multiselect({ name: 'tags', options: [{ label: 'X', value: 'x' }, { label: 'Y', value: 'y' }] }),
     field.relation({ name: 'owner', relationTo: 'tasks' }),
     field.date({ name: 'due' }),
-    field.json({ name: 'meta' })
+    field.json({ name: 'meta' }),
+    field.group({ name: 'seo', fields: [field.text({ name: 'metaTitle' })] })
   ]
 })
 
@@ -37,6 +42,7 @@ const pages = collection({
 let pool: DbPool
 let app: TestApp
 let savedTz: string | undefined
+let gql: Server
 
 async function count (table: string): Promise<number> {
   const rows = await pool.sql.unsafe(`SELECT count(*)::int AS n FROM "${table}"`)
@@ -74,9 +80,12 @@ beforeAll(async () => {
     requireAuth: false,
     localization: { defaultLocale: 'en', locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }] }
   })
+  const routes = createGraphQLRoutes(app.cms).get('/graphql')
+  gql = createServer((req, res) => { routes?.POST?.(req, res, {})?.catch(() => res.end()) })
 }, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
+  gql?.close()
   if (savedTz === undefined) delete process.env.TZ
   else process.env.TZ = savedTz
   await app?.close()
@@ -169,5 +178,64 @@ describe('Local API localized writes in Postgres check every locale', () => {
   it('refuses a blank value in one locale', async () => {
     const created = await app.cms.api.create({ collection: 'pages', data: { title: '', slug: 'blank' }, locale: 'es' })
     expect(created.isErr() && created.error.message).toBe('Validation failed: title: Required')
+  })
+})
+
+interface Reply {
+  readonly data?: { readonly [key: string]: { readonly [key: string]: unknown } | null } | null
+  readonly errors?: ReadonlyArray<{ readonly message: string, readonly extensions?: { readonly code?: unknown } }>
+}
+
+async function ask (query: string): Promise<Reply> {
+  const res = await supertest(gql).post('/graphql').set('Content-Type', 'application/json').send({ query })
+  expect(res.status).toBe(200)
+  return res.body as Reply
+}
+
+function refusal (reply: Reply): { message: string | undefined, code: unknown } {
+  return { message: reply.errors?.[0]?.message, code: reply.errors?.[0]?.extensions?.code }
+}
+
+describe('GraphQL mutations in Postgres validate like REST', () => {
+  let id = ''
+
+  beforeAll(async () => {
+    const created = await app.cms.api.create({ collection: 'tasks', data: { title: 'From GraphQL', rank: 1 } })
+    id = created.isOk() ? String(created.value.id) : ''
+  }, DB_HOOK_TIMEOUT_MS)
+
+  it('refuses a blank required field on create with INVALID_INPUT and writes nothing', async () => {
+    const before = await count('tasks')
+    const reply = await ask('mutation { createTask(data: { title: "" }) { id } }')
+    expect(refusal(reply)).toEqual({ message: 'Validation failed: title: Required', code: 'INVALID_INPUT' })
+    expect(await count('tasks')).toBe(before)
+  })
+
+  it('refuses a date that names no real day', async () => {
+    const reply = await ask('mutation { createTask(data: { title: "A", due: "2026-02-30" }) { id } }')
+    expect(refusal(reply)).toEqual({ message: 'Validation failed: due: Must be an ISO 8601 date', code: 'INVALID_INPUT' })
+  })
+
+  it('takes a partial update and writes a zone-less time as UTC', async () => {
+    const reply = await ask(`mutation { updateTask(id: "${id}", data: { due: "2026-12-01T10:00" }) { title } }`)
+    expect(reply.errors).toBeUndefined()
+    expect(reply.data?.updateTask?.title).toBe('From GraphQL')
+    const rows = await pool.sql.unsafe('SELECT to_char("due" AT TIME ZONE \'UTC\', \'YYYY-MM-DD HH24:MI\') AS due FROM "tasks" WHERE "id" = $1', [id])
+    expect(rows[0]?.due).toBe('2026-12-01 10:00')
+  })
+
+  it('refuses a blank required field on update and leaves the row alone', async () => {
+    const reply = await ask(`mutation { updateTask(id: "${id}", data: { title: "  " }) { title } }`)
+    expect(refusal(reply)).toEqual({ message: 'Validation failed: title: Required', code: 'INVALID_INPUT' })
+    const rows = await pool.sql.unsafe('SELECT "title" FROM "tasks" WHERE "id" = $1', [id])
+    expect(rows[0]?.title).toBe('From GraphQL')
+  })
+
+  it('stores a group sent as JSON text as an object and reads it back', async () => {
+    const reply = await ask(`mutation { updateTask(id: "${id}", data: { seo: "{\\"metaTitle\\":\\"M\\"}" }) { seo { metaTitle } } }`)
+    expect(reply.errors).toBeUndefined()
+    expect(reply.data?.updateTask?.seo).toEqual({ metaTitle: 'M' })
+    const rows = await pool.sql.unsafe('SELECT jsonb_typeof("seo") AS kind FROM "tasks" WHERE "id" = $1', [id])
+    expect(rows[0]?.kind).toBe('object')
   })
 })
