@@ -244,7 +244,8 @@ describe('admin form saves array, blocks, multiselect and group fields (#389)', 
     expect(html).toContain('gone (not an option)')
     const unchanged = await postForm(`/admin/things/${id}/edit`, withValues(fields, []))
     expect(unchanged.status).toBe(400)
-    expect(unchanged.text).toContain('tags')
+    // The refusal names the stale option; any re-rendered form contains name="tags", so check the message
+    expect(unchanged.text).toContain('Validation failed: tags.0: Invalid option: expected one of &quot;a&quot;|&quot;b&quot;|&quot;c&quot;')
     expect((await onlyRow()).tags).toEqual(stored.tags)
 
     // A fresh page: the refused post used up the form's CSRF token
