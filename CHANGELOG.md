@@ -226,7 +226,10 @@ its locales (`{ en: 'Hello', es: 'Hola' }`, every key a configured locale code) 
 is on create and merged locale by locale on update, so an update can no longer remove a locale
 by leaving it out of the object: send `{ es: null }` to clear one. `createLocalApi` takes the
 locale codes as `options.locales` (default: just `defaultLocale`); `buildCms` passes them. Apps
-without `localization` are unchanged.
+without `localization` ignore a `locale` on every path (Local API, REST `?locale=`, GraphQL
+`locale:`); it used to store "[object Object]" in a plain column or answer a Postgres error.
+Read in a locale, a localized group, array, json, multiselect or blocks field now comes back as
+its value instead of its JSON text.
 
 **@valencets/cms: the Local API validates what it writes, as REST does.** `api.create` checks the
 document and `api.update` checks the fields it is given against the schemas REST uses, after the
@@ -257,6 +260,16 @@ that read back as an error. Text that does not parse is refused as `Validation f
 Invalid JSON`.
 
 ### Fixes and additions
+
+- cms: an update of a localized array, group, json, number or boolean stores the value itself.
+  The locale merge bound it as text: an object became the string "[object Object]" and a number
+  or boolean a JSON string, so a REST `PATCH` with or without `?locale=` destroyed an array or
+  group. Rows written that way still hold the text and need saving again.
+- cms: the admin edit form shows a localized group or array in the chosen locale. Its inputs
+  came up empty (the value was turned into "[object Object]") and saving answered 400.
+- graphql: a `json` field answers its value as JSON text. A stored object or array answered
+  `null` and "String cannot represent value". A mutation whose read-back in the locale fails
+  answers the written document instead of an error for a write that landed.
 
 - cms: `localization.fallback` (in `buildCms` or `valence.config.ts`) is read. It was accepted and ignored, so a read in a
   locale with no translation always got the default locale's value. Left out or `true`, that is
