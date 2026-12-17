@@ -247,6 +247,24 @@ describe('admin revision history stores and shows the document fields', () => {
     expect(rows).not.toContain('0{{')
   })
 
+  it('a revision that moved a date shows both values in UTC, a bare day for midnight', async () => {
+    const id = await createEvent('2026-12-01T03:30:00Z')
+    for (const starts of ['2026-12-01T03:30', '2026-12-02']) {
+      const page = await request.get(`/admin/events/${id}/edit`)
+      const body = new URLSearchParams(browserFormFields(page.text))
+      body.set('starts', starts)
+      const res = await request.post(`/admin/events/${id}/edit`)
+        .set('Content-Type', 'application/x-www-form-urlencoded')
+        .send(body.toString())
+      expect(res.status).toBe(302)
+    }
+
+    const res = await request.get(`/admin/events/${id}/history/2`)
+
+    expect(res.status).toBe(200)
+    expect(diffRows(res.text)).toContain('starts2026-12-01 03:30 UTC2026-12-02')
+  })
+
   it('a revision saved the old way, as one JSON string, still shows its fields', async () => {
     const id = await createEvent('2026-12-01')
     for (const [n, title] of [[1, 'Old one'], [2, 'Old two']] as const) {

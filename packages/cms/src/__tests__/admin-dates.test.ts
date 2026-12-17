@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { renderListView } from '../admin/list-view.js'
 import { renderDashboard } from '../admin/dashboard.js'
-import { renderRevisionList } from '../admin/revision-view.js'
+import { renderRevisionList, renderRevisionDiff } from '../admin/revision-view.js'
 import { renderEditView } from '../admin/edit-view.js'
 import { renderFieldInput } from '../admin/field-renderers.js'
 import { decodeAdminForm, toFormValue } from '../admin/form-body.js'
@@ -136,6 +136,21 @@ describe('admin dates with the server west of UTC', () => {
     const text = visibleText(html)
     expect(text).toContain('2026-12-01 02:05 UTC')
     expect(text).not.toContain('11/30')
+  })
+
+  it('revision diff prints a date field the way the list does, and leaves other fields as stored', () => {
+    const html = renderRevisionDiff('events', 'a1', 2,
+      { title: '2026-12-01T03:30:00.000Z', starts: '2026-12-01T03:30:00.000Z' },
+      { title: 'Launch', starts: '2026-12-02T00:00:00.000Z' },
+      eventsCol().fields)
+    const rows = html.split('</tr>').map(r => visibleText(r).trim())
+    expect(rows).toContain('starts2026-12-01 03:30 UTC2026-12-02')
+    expect(rows).toContain('title2026-12-01T03:30:00.000ZLaunch')
+  })
+
+  it('revision diff without the fields prints values as stored', () => {
+    const html = renderRevisionDiff('events', 'a1', 2, { starts: '2026-12-01T03:30:00.000Z' }, { starts: null })
+    expect(html.split('</tr>').map(r => visibleText(r).trim())).toContain('starts2026-12-01T03:30:00.000Z')
   })
 
   it('edit form puts the stored day in the date input', () => {
