@@ -192,6 +192,17 @@ const ticketsCollection = collection({
   ]
 })
 
+// Date fields for admin-dates.spec.ts. Hidden, and only that spec touches it.
+const appointmentsCollection = collection({
+  slug: 'appointments',
+  timestamps: true,
+  admin: { hidden: true },
+  fields: [
+    field.text({ name: 'title', required: true }),
+    field.date({ name: 'startsAt' })
+  ]
+})
+
 const localization = {
   defaultLocale: 'en',
   locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }]
@@ -211,6 +222,10 @@ export function e2eDbConfig (database: string): DbConfig {
 }
 
 async function globalSetup (): Promise<() => Promise<void>> {
+  // The server runs in this process. West of UTC, an admin that prints a stored date in the
+  // server's zone shows 2026-12-01 as Nov 30, so the suite runs it there.
+  process.env.TZ = 'America/Chicago'
+
   // Create test database
   const adminSql = createAdminSql()
   const existing = await adminSql`SELECT 1 FROM pg_database WHERE datname = ${TEST_DB}`
@@ -271,10 +286,13 @@ async function globalSetup (): Promise<() => Promise<void>> {
 
   await pool.sql.unsafe(generateCreateTableSql(ticketsCollection))
 
+  await pool.sql.unsafe(generateCreateTableSql(appointmentsCollection))
+  await pool.sql.unsafe('INSERT INTO "appointments" ("title", "startsAt") VALUES ($1, $2::text::timestamptz)', ['Dentist at half three', '2026-12-01T03:30:00Z'])
+
   // Start the CMS server
   app = createTestApp({
     pool,
-    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection, eventsCollection, memosCollection, ticketsCollection],
+    collections: [postsCollection, articlesCollection, usersCollection, tasksCollection, filesCollection, pagesCollection, eventsCollection, memosCollection, ticketsCollection, appointmentsCollection],
     secret: 'e2e-test-secret',
     localization
   })
