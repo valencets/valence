@@ -105,3 +105,25 @@ describe('admin list filters read a date and time with no zone as UTC, like the 
     expect(miss.text).not.toContain('Launch')
   })
 })
+
+// postgres.js turns a date filter into new Date(text).toISOString(), which throws on text that
+// is no date: REST answered 500 "Invalid time value" and the admin list showed no documents.
+describe('a date filter that is not a date', () => {
+  it('REST answers 400 and names the filter', async () => {
+    for (const name of ['starts', 'created_at']) {
+      const res = await request.get(`/api/events?${name}=nope`)
+      expect(res.status).toBe(400)
+      expect(res.body.error).toBe(`Invalid filter value for ${name}: must be an ISO 8601 date`)
+    }
+  })
+
+  it('REST still takes an hour-only zone, which postgres.js cannot read', async () => {
+    expect(await restTitles(`starts=${encodeURIComponent('2027-01-31T11:00+01')}`)).toEqual(['Launch'])
+  })
+
+  it('the admin list drops it, like a filter on a field that does not exist, and shows every row', async () => {
+    const res = await request.get('/admin/events?filter_starts=nope')
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('Launch')
+  })
+})
