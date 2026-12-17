@@ -50,7 +50,9 @@ src/
 - **Dates in the admin:** a date field is a TIMESTAMPTZ that comes back as a `Date`. Never print it with
   `String()`, `toString` or `toLocaleString` (server zone): use `admin/format-date.ts` (`formatDateValue`,
   `formatTimestamp`, `toDateInputValue`). The admin shows and reads every time in UTC, and so does the
-  REST date schema (`validation/zod-generator.ts` adds `Z` to a zone-less time). Array and blocks
+  REST date schema (`utcDateText` in `validation/date-text.ts` adds `Z` to a zone-less time). REST
+  filters (`utcDateFilters`, `findBadDateFilter`) and the admin list's filters (`admin/list-filters.ts`)
+  use the same rewrite, so a filter finds a row with the text it was written with. Array and blocks
   rows post the datetime-local value zone-less inside their JSON; the decoded form keeps it as sent
   and validation adds the `Z`, so every admin write must store the validated data. The input keeps
   milliseconds (`step="0.001"`; Chromium posts `.250` as `.25`). The e2e server

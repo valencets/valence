@@ -136,7 +136,9 @@ put any page below it past 100 levels is refused too (REST 400, "moving it would
 than 100 levels"); it used to succeed, and that page's next save then failed. Renames, which
 deepen nothing, still go through in a tree that is already too deep; each page below is judged
 from its own stored trail, so a Local API caller cannot pass a move off as a rename by sending a
-long `breadcrumbs` value. The trail is the plugin's to write: a `breadcrumbs` value sent with a
+long `breadcrumbs` value. A stored trail counts only when it ends with the same ids, from the
+saved page down, as the new trail; one saved by a caller before the plugin owned the trail
+counts as none, so it cannot let a move put that page past the limit. The trail is the plugin's to write: a `breadcrumbs` value sent with a
 create or update is dropped before the write (a move sent with the page's new trail used to
 store it and leave the trails below unchanged). Rows saved before
 this version keep their old breadcrumbs until they or an ancestor are saved again. A localized
@@ -208,8 +210,12 @@ becomes `editor`); pass `null` to keep the old result.
 **@valencets/cms: a date and time with no zone is read as UTC by REST and the admin.** A `date`
 field sent as `2027-01-31T10:00` (or with a space for the `T`) used to be stored in the Node
 process's zone, 16:00 UTC on a server in Chicago; it is now stored as 10:00 UTC, as the admin's
-datetime inputs and `publish_at` already read it. A client that meant the server's local time
-must send the offset. The Local API and GraphQL still pass the value through as sent (Known gaps).
+datetime inputs and `publish_at` already read it. REST filters (`?starts=2027-01-31T10:00`) and the
+admin list's `filter_<name>` read it the same way, on date fields and on `created_at`,
+`updated_at`, `deleted_at` and `publish_at`, so a client that writes and filters with one string
+finds its row; they used to read it in the server's zone. A client that meant the server's local
+time must send the offset. The Local API and GraphQL still pass the value through as sent (Known
+gaps).
 
 **@valencets/cms: a write to a localized field that names no locale goes to the default
 locale.** A Local API `create` or REST `POST` with no locale stored the bare value in the JSONB
@@ -415,6 +421,15 @@ without `localization` are unchanged.
 - cms: an update of a localized collection naming a field the collection does not have is refused
   as `INVALID_INPUT` "Invalid field name: nope", as on other collections; with a locale it reached
   Postgres and came back as an `INTERNAL` "column does not exist".
+- cms: a REST filter on a date field or timestamp column that is not a date (`?starts=nope`)
+  answers 400 "Invalid filter value for starts: must be an ISO 8601 date"; it answered 500
+  "Invalid time value". The admin list drops such a `filter_<name>`, as it drops a filter on a
+  field that does not exist, and shows every row; it showed none.
+- cms: an update with nothing left to set (`update({ data: {} })`, `PATCH {}`, or a plugin-nested-docs
+  update that sent only `breadcrumbs`, which the plugin drops) returns the document and still runs
+  the change hooks; it failed with "syntax error at or near WHERE" (REST answered 400 with that
+  text). A Local API update of an id that does not exist (or is deleted) is `NOT_FOUND`; it handed
+  `undefined` to the after hooks and could fail as `INTERNAL` "Cannot read properties of undefined".
 
 ### Known gaps
 
@@ -428,8 +443,10 @@ without `localization` are unchanged.
   every update, even one that changes another field.
 - cms: GraphQL and the Local API read a zone-less date and time for a date field
   (`2026-12-01T10:00`) in the Node process's zone (postgres.js passes it through `new Date()`):
-  on a server in Chicago it is stored as 16:00 UTC. REST and the admin read it as UTC. A date
-  alone, or a time with `Z` or an offset, is stored as sent. Send a zone to be safe.
+  on a server in Chicago it is stored as 16:00 UTC, and a Local API `find` filter reads it the
+  same way. REST and the admin (writes and filters) read it as UTC. A date alone, or a time with
+  `Z` or an offset, is stored as sent. Send a zone to be safe. GraphQL list queries take no
+  filters.
 - cms: blank values are checked by REST and the admin only. The Local API and GraphQL mutations
   run no field validation; a Local API create stores `''` in a required text.
 - cms: `defaultValue` is applied by the application, not the database: the generated DDL has no
