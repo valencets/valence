@@ -112,8 +112,8 @@ describe('local API locale support', () => {
     expect(sql).toContain('COALESCE')
     expect(sql).toContain('jsonb_build_object')
     expect(sql).toContain("'es'")
-    // The raw value should be passed as a parameter, not pre-wrapped as JSON
-    expect(params).toContain('Hola')
+    // The value goes as its own JSON text, not pre-wrapped in a locale object
+    expect(params).toContain('"Hola"')
     // Should NOT contain a JSON-stringified wrapper like {"es":"Hola"}
     const hasJsonWrapped = params.some((p: string) => typeof p === 'string' && p.startsWith('{'))
     expect(hasJsonWrapped).toBe(false)
@@ -130,7 +130,7 @@ describe('local API locale support', () => {
     const lastCall = calls[calls.length - 1]
     const sql: string = lastCall?.[0] ?? ''
     expect(sql).toContain("jsonb_build_object('en'")
-    expect(lastCall?.[1]).toContain('Updated')
+    expect(lastCall?.[1]).toContain('"Updated"')
   })
 
   it('update without locale merges a value given per configured locale into the stored ones', async () => {

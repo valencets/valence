@@ -60,6 +60,8 @@ interface QueryState {
   readonly localizedFields: ReadonlySet<string>
   /** SQL type for localized fields whose value is not text (number, boolean, date). */
   readonly localizedTypes: ReadonlyMap<string, string>
+  /** Localized fields whose own column would be JSONB (group, array, json, multiselect, blocks). */
+  readonly localizedJson: ReadonlySet<string>
 }
 
 const OPERATOR_SQL: Record<WhereOperator, string> = {
@@ -127,10 +129,22 @@ function columnSql (state: QueryState, f: string): string {
   return localeExtract(state, state.locale, f)
 }
 
+// A group, array, json, multiselect or blocks value is JSON itself: read with ->, so it comes
+// back as the array or object, not as its JSON text. A JSON null is no value, so it falls back.
+function jsonLocaleExtract (state: QueryState, locale: string, f: string): string {
+  const own = `NULLIF("${f}"->'${escapeLocale(locale)}', 'null'::jsonb)`
+  return state.fallback
+    ? `COALESCE(${own}, "${f}"->'${escapeLocale(state.defaultLocale ?? locale)}')`
+    : own
+}
+
 function buildLocaleExtracts (state: QueryState): string {
   const locale = state.locale
   if (locale === null || state.localizedFields.size === 0) return ''
-  return [...state.localizedFields].map(f => `${localeExtract(state, locale, f)} AS "${f}"`).join(', ')
+  return [...state.localizedFields].map(f => {
+    const extract = state.localizedJson.has(f) ? jsonLocaleExtract(state, locale, f) : localeExtract(state, locale, f)
+    return `${extract} AS "${f}"`
+  }).join(', ')
 }
 
 function buildSelectSql (state: QueryState, table: string): string {
@@ -274,7 +288,8 @@ function createBuilder (
       const sqlType = getColumnType(f)
       return TYPED_LOCALIZED_COLUMNS.has(sqlType) ? [[f.name, sqlType] as const] : []
     }))
-    return { allowedFields, localizedFields, resolved: { ...state, isVersioned, localizedTypes } }
+    const localizedJson = new Set(localized.filter(f => getColumnType(f) === 'JSONB').map(f => f.name))
+    return { allowedFields, localizedFields, resolved: { ...state, isVersioned, localizedTypes, localizedJson } }
   }
 
   function whereImpl (fieldOrName: string, operatorOrValue: SqlValue | WhereOperator, maybeValue?: SqlValue): CollectionQueryBuilder {
@@ -483,7 +498,8 @@ export function createQueryBuilder (
         defaultLocale: defaultLocale ?? null,
         fallback: options?.fallback !== false,
         localizedFields: new Set<string>(),
-        localizedTypes: new Map<string, string>()
+        localizedTypes: new Map<string, string>(),
+        localizedJson: new Set<string>()
       })
     }
   }

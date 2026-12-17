@@ -306,8 +306,10 @@ function mergeLocalizedUpdate (
       setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || $${paramIdx}::text::jsonb`)
       params.push(JSON.stringify(value))
     } else if (localizedNames.has(key)) {
-      setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || jsonb_build_object('${locale}', $${paramIdx}::text)::jsonb`)
-      params.push(value)
+      // Sent as JSON text: bound as plain text, an array or object became "[object Object]"
+      // and a number or boolean a string
+      setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || jsonb_build_object('${locale}', $${paramIdx}::text::jsonb)`)
+      params.push(JSON.stringify(value ?? null))
     } else {
       setClauses.push(`"${key}" = $${paramIdx}`)
       params.push(value)
