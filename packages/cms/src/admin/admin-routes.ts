@@ -939,7 +939,7 @@ export function createAdminRoutes (
         const prev = prevResult?.match(r => r, () => null) ?? null
         const oldData = prev?.data ?? {}
         const newData = current?.data ?? {}
-        const content = renderRevisionDiff(col.slug, id, rev, oldData, newData)
+        const content = renderRevisionDiff(col.slug, id, rev, oldData, newData, col.fields)
         const html = renderAdminLayout({
           title: `Revision ${rev} — ${col.labels?.singular ?? col.slug}`,
           content,
