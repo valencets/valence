@@ -120,6 +120,16 @@ describe('localized writes that name no locale', () => {
     expect((await stored('local-update-both')).title).toEqual({ en: 'Hello', es: 'Hola de nuevo' })
   })
 
+  it('an update that names a field the collection does not have is refused by name, with or without a locale', async () => {
+    const created = await app.cms.api.create({ collection: 'articles', data: { title: 'Hello', slug: 'local-unknown' } })
+    const id = created.isOk() ? String(created.value.id) : ''
+    for (const locale of [undefined, 'es']) {
+      const updated = await app.cms.api.update({ collection: 'articles', id, data: { title: 'X', nope: 'y' }, locale })
+      expect(updated.isErr() ? updated.error : null).toEqual({ code: 'INVALID_INPUT', message: 'Invalid field name: nope' })
+    }
+    expect((await stored('local-unknown')).title).toEqual({ en: 'Hello' })
+  })
+
   it('a REST POST and PATCH with no ?locale write the default locale', async () => {
     const post = await supertest(app.server).post('/api/articles').send({ title: 'Neu', slug: 'rest' })
     expect(post.status).toBe(201)
