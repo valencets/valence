@@ -386,7 +386,16 @@ without `localization` are unchanged.
   a `datetime-local` input labelled UTC instead of a date input; before, the date input showed
   only the day and saving the form unchanged cut the time to midnight. The admin form reads a
   zone-less date and time posted for a date field (`2026-12-01T03:30`) as UTC, as it already
-  does for publish at; before, it was read in the server's zone.
+  does for publish at; before, it was read in the server's zone. A stored time with milliseconds
+  keeps them through an unchanged save (it was cut to whole seconds). Dates inside array and
+  blocks rows get the same input; the row editors post its zone-less value, and the date schema
+  stores it with `Z`, so a row edit no longer turns `10:30 UTC` into a time with no zone.
+- cms: admin revision history works. Each revision was saved as one JSON string in the JSONB
+  `data` column (the document was stringified and then encoded again by the driver), so the
+  revision diff page listed the characters of that string as fields (`0`, `1`, `2` ...). A
+  revision is now stored as the document object, rows saved the old way are read back as the
+  document they hold (no migration needed), and the diff prints a date field the way the list
+  does (`2026-12-01 03:30 UTC`) and arrays, groups and JSON as JSON.
 
 - graphql: the `locale` argument is checked and the single-document query has one. The list
   query read an unknown locale (`locale: "xx"`) as the default locale, or as `null` with

@@ -50,8 +50,14 @@ src/
 - **Dates in the admin:** a date field is a TIMESTAMPTZ that comes back as a `Date`. Never print it with
   `String()`, `toString` or `toLocaleString` (server zone): use `admin/format-date.ts` (`formatDateValue`,
   `formatTimestamp`, `toDateInputValue`). The admin shows and reads every time in UTC, and so does the
-  REST date schema (`validation/zod-generator.ts` adds `Z` to a zone-less time). The e2e server
+  REST date schema (`validation/zod-generator.ts` adds `Z` to a zone-less time). Array and blocks
+  rows post the datetime-local value zone-less inside their JSON; the decoded form keeps it as sent
+  and validation adds the `Z`, so every admin write must store the validated data. The input keeps
+  milliseconds (`step="0.001"`; Chromium posts `.250` as `.25`). The e2e server
   runs in America/Chicago (`tests/e2e/global-setup.ts`) so a zone slip shows up there.
+- **Revisions:** `db/revision-queries.ts` sends the snapshot as `$4::text::jsonb` (a JS string bound
+  to JSONB is encoded twice) and reads rows saved as one JSON string. `renderRevisionDiff` takes the
+  collection's fields to print dates in UTC.
 - Admin views are plain HTML strings — no template engine, no client framework. Interactivity comes from
   `@valencets/ui` components and `@valencets/reactive` signals.
 - The admin CSP allows scripts by nonce only, so inline `on*` attributes never run. Render a class or
