@@ -363,8 +363,26 @@ becomes `editor`); pass `null` to keep the old result.
   zone-less date and time posted for a date field (`2026-12-01T03:30`) as UTC, as it already
   does for publish at; before, it was read in the server's zone.
 
+- graphql: the `locale` argument is checked and the single-document query has one. The list
+  query read an unknown locale (`locale: "xx"`) as the default locale, or as `null` with
+  `fallback: false`, where REST answers 400; it now answers a GraphQL error
+  `Invalid locale: xx` (code `BAD_USER_INPUT`) and reads nothing. An empty locale is refused the
+  same way. The single-document query had no `locale` argument; it now takes one and falls back
+  like REST's `GET /api/:collection/:id?locale=`. A query with no locale on a localized collection
+  returned `null` for every localized field with `String cannot represent value: { en: ... }`; it
+  now reads the default locale. `createGraphQLRoutes` takes the locales from the new
+  `CmsInstance.localization`; `generateGraphQLSchema(collections, api, { localization })` and
+  `buildCollectionResolvers(api, collections, { localization })` take them as an optional
+  argument, and without it the locale passes through unchecked as before.
+
 ### Known gaps
 
+- cms: a write without a locale to a localized field stores the bare value (`"Neu"`) in its
+  JSONB column instead of `{ "en": "Neu" }`, on REST `POST /api/:collection`, the Local API and
+  GraphQL mutations alike; the document then reads `null` for that field in every locale. Pass
+  `?locale=` (REST) or `locale` (Local API). GraphQL mutations take no `locale` yet.
+- graphql: `update<Type>` uses the create input type, so a required field must be sent on
+  every update, even one that changes another field.
 - cms: REST, GraphQL and the Local API read a zone-less date and time for a date field
   (`2026-12-01T10:00`) in the Node process's zone (postgres.js passes it through `new Date()`):
   on a server in Chicago it is stored as 16:00 UTC. A date alone, or a time with `Z` or an
