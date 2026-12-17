@@ -4,6 +4,7 @@ import { Window } from 'happy-dom'
 import { createPool, closePool } from '@valencets/db'
 import type { DbPool } from '@valencets/db'
 import { collection, field, generateCreateTableSql } from '@valencets/cms'
+import type { DocumentData } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
 import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
@@ -193,11 +194,11 @@ describe('admin form saves array, blocks, multiselect and group fields (#389)', 
       collection: 'things',
       data: {
         title: 'Full',
-        items: JSON.stringify([{ label: 'one' }]),
-        content: JSON.stringify([{ blockType: 'hero', heading: 'Hi' }]),
-        tags: JSON.stringify(['b', 'c']),
-        seo: JSON.stringify({ metaTitle: 'M', metaDescription: 'D' })
-      }
+        items: [{ label: 'one' }],
+        content: [{ blockType: 'hero', heading: 'Hi' }],
+        tags: ['b', 'c'],
+        seo: { metaTitle: 'M', metaDescription: 'D' }
+      } as unknown as DocumentData
     })
     expect(created.isOk()).toBe(true)
     const id = String((await onlyRow()).id)
@@ -218,7 +219,7 @@ describe('admin form saves array, blocks, multiselect and group fields (#389)', 
   it('an edit can clear every multiselect value', async () => {
     const created = await app.cms.api.create({
       collection: 'things',
-      data: { title: 'Clear', tags: JSON.stringify(['a']) }
+      data: { title: 'Clear', tags: ['a'] }
     })
     expect(created.isOk()).toBe(true)
     const id = String((await onlyRow()).id)
@@ -232,11 +233,9 @@ describe('admin form saves array, blocks, multiselect and group fields (#389)', 
   })
 
   it('a stored multiselect value that is no longer an option is shown, refused on an unchanged save, and dropped only when deselected', async () => {
-    const created = await app.cms.api.create({
-      collection: 'things',
-      data: { title: 'Stale', tags: JSON.stringify(['b', 'gone']) }
-    })
-    expect(created.isOk()).toBe(true)
+    // Written past the Local API, which refuses a value that is not an option, as an option
+    // dropped from the config after the row was saved would leave it
+    await pool.sql.unsafe('INSERT INTO "things" ("title", "tags") VALUES ($1, $2::text::jsonb)', ['Stale', JSON.stringify(['b', 'gone'])])
     const stored = await onlyRow()
     const id = String(stored.id)
 

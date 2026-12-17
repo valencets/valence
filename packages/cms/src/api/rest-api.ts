@@ -385,7 +385,7 @@ export function createRestRoutes (
           sendErrorJson(res, `Validation failed: ${issues}`, 400)
           return
         }
-        const result = await api.create({ collection: slug, data: withPublishAt(validation.data as DocumentData, schedule.value), draft: isDraft, locale, skipBeforeValidate: true })
+        const result = await api.create({ collection: slug, data: withPublishAt(validation.data as DocumentData, schedule.value), draft: isDraft, locale, skipBeforeValidate: true, skipValidation: true })
         result.match(
           (doc) => sendApiJson(res, doc as DocumentData, 201),
           (err) => sendErrorJson(res, err.message, 400)
@@ -453,7 +453,8 @@ export function createRestRoutes (
           draft: isDraft,
           publish: isPublish,
           locale,
-          skipBeforeValidate: true
+          skipBeforeValidate: true,
+          skipValidation: true
         })
         result.match(
           (doc) => sendApiJson(res, doc as DocumentData),

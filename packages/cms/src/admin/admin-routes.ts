@@ -673,7 +673,7 @@ export function createAdminRoutes (
           return
         }
         const createData = withSchedule(stripUndefined(validation.data as DocumentData), schedule.value)
-        const result = await api.create({ collection: col.slug, data: createData, draft: isDraft, locale, skipBeforeValidate: true })
+        const result = await api.create({ collection: col.slug, data: createData, draft: isDraft, locale, skipBeforeValidate: true, skipValidation: true })
         result.match(
           () => {
             setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} created successfully` })
@@ -891,7 +891,7 @@ export function createAdminRoutes (
           sendHtml(res, html, 400)
           return
         }
-        const result = await api.update({ collection: col.slug, id, data: write.value.data, publish: shouldPublish || undefined, draft: write.value.draft, locale, skipBeforeValidate: true })
+        const result = await api.update({ collection: col.slug, id, data: write.value.data, publish: shouldPublish || undefined, draft: write.value.draft, locale, skipBeforeValidate: true, skipValidation: true })
         if (result.isErr()) {
           const token = freshCsrfToken(req)
           const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
@@ -997,7 +997,7 @@ export function createAdminRoutes (
             res.end(JSON.stringify({ success: true, savedAt: new Date().toISOString(), ...reply }))
             return
           }
-          const result = await api.update({ collection: col.slug, id, data: saveData, locale: requestLocale(req, col), skipBeforeValidate: true })
+          const result = await api.update({ collection: col.slug, id, data: saveData, locale: requestLocale(req, col), skipBeforeValidate: true, skipValidation: true })
           result.match(
             () => {
               const savedAt = new Date().toISOString()

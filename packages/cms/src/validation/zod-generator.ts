@@ -117,11 +117,17 @@ function buildSelectSchema (field: FieldConfig): ZodTypeAny {
   return z.string()
 }
 
+// Code that is not a form (the Local API) may pass a Date: its UTC time, or text the check refuses
+function dateToText (val: unknown): unknown {
+  if (!(val instanceof Date)) return val
+  return Number.isNaN(val.getTime()) ? 'Invalid Date' : val.toISOString()
+}
+
 function buildDateSchema (_field: FieldConfig): ZodTypeAny {
-  return z.string()
+  return z.preprocess(dateToText, z.string()
     .refine((val) => !isBlankString(val), { message: REQUIRED_MESSAGE, abort: true })
     .refine(isIsoDate, { message: 'Must be an ISO 8601 date' })
-    .transform(utcDateText)
+    .transform(utcDateText))
 }
 
 function buildSlugSchema (_field: FieldConfig): ZodTypeAny {
@@ -160,11 +166,19 @@ function buildPasswordSchema (field: FieldConfig): ZodTypeAny {
 
 const safeJsonParseForZod = fromThrowable(JSON.parse, () => null)
 
+// A form or REST body sends JSON text; code that is not a form (the Local API, a plugin
+// writing breadcrumbs) sends the value itself
 function buildJsonSchema (_field: FieldConfig): ZodTypeAny {
-  return z.string().refine(
-    (val) => safeJsonParseForZod(val).isOk(),
-    { message: 'Invalid JSON' }
-  )
+  return z.union([
+    z.string().refine(
+      (val) => safeJsonParseForZod(val).isOk(),
+      { message: 'Invalid JSON' }
+    ),
+    z.number().finite(),
+    z.boolean(),
+    z.array(z.unknown()),
+    z.record(z.string(), z.unknown())
+  ])
 }
 
 function buildColorSchema (_field: FieldConfig): ZodTypeAny {

@@ -18,6 +18,8 @@ import { safeQuery } from '../db/safe-query.js'
 import { runHooks } from '../hooks/hook-runner.js'
 import { runFieldHooks } from '../hooks/field-hook-runner.js'
 import { runBeforeValidate } from '../hooks/before-validate.js'
+import { validateDocument } from '../validation/validate-document.js'
+import type { ValidationMode } from '../validation/validate-document.js'
 
 // An UPDATE must set something; this sets nothing and still returns the row
 const NO_OP_SET = '"id" = "id"'
@@ -53,6 +55,8 @@ interface CreateArgs {
   readonly locale?: string | undefined
   /** The caller already ran the collection's `beforeValidate` hooks on `data` (the REST API and the admin do, before they validate). */
   readonly skipBeforeValidate?: boolean | undefined
+  /** The caller already checked `data` against the collection's fields (the REST API and the admin do, with the same schemas). */
+  readonly skipValidation?: boolean | undefined
 }
 
 interface UpdateArgs {
@@ -64,6 +68,8 @@ interface UpdateArgs {
   readonly locale?: string | undefined
   /** The caller already ran the collection's `beforeValidate` hooks on `data` (the REST API and the admin do, before they validate). */
   readonly skipBeforeValidate?: boolean | undefined
+  /** The caller already checked `data` against the collection's fields (the REST API and the admin do, with the same schemas). */
+  readonly skipValidation?: boolean | undefined
 }
 
 interface DeleteArgs {
@@ -200,6 +206,13 @@ function isLocaleValues (value: unknown, localeCodes: ReadonlySet<string> | unde
   return keys.length > 0 && keys.every(k => localeCodes.has(k))
 }
 
+// Localized fields whose value names its locales, so validation checks it locale by locale
+function localeValueNames (data: DocumentData, fields: readonly FieldConfig[], keepLocaleValues: ReadonlySet<string> | undefined): string[] {
+  if (keepLocaleValues === undefined) return []
+  const localizedNames = new Set(flattenFields(fields).filter(f => f.localized).map(f => f.name))
+  return Object.keys(data).filter(key => localizedNames.has(key) && isLocaleValues(data[key], keepLocaleValues))
+}
+
 /** `keepLocaleValues`: the configured locale codes, when no locale was asked for and a value
  *  that already names its locales is stored as it is. */
 function wrapLocalizedFields (
@@ -308,6 +321,16 @@ function mergeLocalizedUpdate (
   const sql = `UPDATE "${slug}" SET ${setSql} WHERE "id" = $${paramIdx} AND "deleted_at" IS NULL RETURNING *`
   return safeQuery<DocumentRow[]>(pool, sql, params)
     .map(rows => rows[0] as DocumentRow | undefined)
+}
+
+function checkFields (
+  fields: readonly FieldConfig[],
+  data: DocumentData,
+  mode: ValidationMode,
+  keepLocaleValues: ReadonlySet<string> | undefined
+): ResultAsync<DocumentData, CmsError> {
+  const checked = validateDocument(fields, data, mode, localeValueNames(data, fields, keepLocaleValues))
+  return checked.isOk() ? okAsync(checked.value) : errAsync(checked.error)
 }
 
 // UPDATE ... RETURNING gives no row for an id that is gone; the after hooks would get undefined
@@ -502,9 +525,16 @@ export function createLocalApi (
           mapTxError
         )
 
-      if (args.skipBeforeValidate === true) return executeCreate(data)
+      // Checked after beforeValidate, as REST does; drafts may leave required fields out
+      const mode: ValidationMode = isVersioned && args.draft ? 'draft' : 'create'
+      const keepLocaleValues = args.locale === undefined ? localeCodes : undefined
+      const checkThenCreate = (checkData: DocumentData): ResultAsync<DocumentRow, CmsError> => args.skipValidation === true
+        ? executeCreate(checkData)
+        : checkFields(fields, checkData, mode, keepLocaleValues).andThen(executeCreate)
+
+      if (args.skipBeforeValidate === true) return checkThenCreate(data)
       return runBeforeValidate(col.value, data)
-        .andThen((validatedData) => executeCreate(validatedData as DocumentData))
+        .andThen((validatedData) => checkThenCreate(validatedData as DocumentData))
     },
 
     update (args) {
@@ -554,9 +584,14 @@ export function createLocalApi (
           mapTxError
         )
 
-      if (args.skipBeforeValidate === true) return executeUpdate(data)
+      // Only the fields sent are checked, so a partial update need not repeat required fields
+      const checkThenUpdate = (checkData: DocumentData): ResultAsync<DocumentRow, CmsError> => args.skipValidation === true
+        ? executeUpdate(checkData)
+        : checkFields(col.value.fields, checkData, 'update', keepLocaleValues).andThen(executeUpdate)
+
+      if (args.skipBeforeValidate === true) return checkThenUpdate(data)
       return runBeforeValidate(col.value, data, args.id)
-        .andThen((validatedData) => executeUpdate(validatedData as DocumentData))
+        .andThen((validatedData) => checkThenUpdate(validatedData as DocumentData))
     },
 
     delete (args) {

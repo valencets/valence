@@ -122,6 +122,31 @@ describe('Local API create validates like REST', () => {
     expect(error.message).toBe('Validation failed: meta: Invalid JSON')
   })
 
+  it('takes a json field as an array or an object, as code that is not a form writes it', async () => {
+    const { api } = setup()
+    const asArray = await api.create({ collection: 'tasks', data: { title: 'A', meta: [{ id: OWNER }] as unknown as DocumentData['meta'] } })
+    expect(asArray.isOk()).toBe(true)
+    const asObject = await api.create({ collection: 'tasks', data: { title: 'A', meta: { depth: 2 } as unknown as DocumentData['meta'] } })
+    expect(asObject.isOk()).toBe(true)
+  })
+
+  it('takes a date as a Date, written as its UTC time', async () => {
+    const { api, pool } = setup()
+    const result = await api.create({ collection: 'tasks', data: { title: 'A', due: new Date(Date.UTC(2026, 11, 1, 10)) as unknown as DocumentData['due'] } })
+    expect(result.isOk()).toBe(true)
+    expect(sqlCalls(pool).map(call => call[1]).flat()).toContain('2026-12-01T10:00:00.000Z')
+  })
+
+  it('refuses an invalid Date', async () => {
+    const error = await createError({ title: 'A', due: new Date('soon') as unknown as DocumentData['due'] })
+    expect(error.message).toBe('Validation failed: due: Must be an ISO 8601 date')
+  })
+
+  it('refuses a json value that JSON cannot hold', async () => {
+    const error = await createError({ title: 'A', meta: Number.NaN })
+    expect(error.message).toMatch(/^Validation failed: meta: /)
+  })
+
   it('lists every refused field in one message', async () => {
     const error = await createError({ title: '', status: 'lost' })
     expect(error.message).toMatch(/^Validation failed: title: Required; status: /)
