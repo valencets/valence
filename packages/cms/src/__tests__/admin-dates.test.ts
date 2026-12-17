@@ -8,6 +8,7 @@ import { decodeAdminForm, toFormValue } from '../admin/form-body.js'
 import { formatDateValue } from '../admin/format-date.js'
 import { collection } from '../schema/collection.js'
 import { field } from '../schema/fields.js'
+import { generateZodSchema } from '../validation/zod-generator.js'
 
 // Postgres hands back a date field (TIMESTAMPTZ) as a Date. Printing it with
 // Date#toString or toLocaleString uses the server's zone: a server in Chicago
@@ -187,5 +188,60 @@ describe('admin date form keeps a time of day', () => {
     for (const sent of ['2026-12-01', '2026-12-01T03:30:00+02:00', '', 'soon']) {
       expect(decodeAdminForm([starts], new URLSearchParams({ starts: sent })).starts).toBe(sent)
     }
+  })
+})
+
+// The array and blocks editors post their rows as JSON built from each input's value, so a
+// date with a time arrives zone-less ("2026-12-01T10:30"). The decoded form keeps it as sent;
+// validation, which every admin write runs before storing, must turn it into UTC.
+describe('admin date inside array and blocks rows is stored in UTC', () => {
+  const items = field.array({
+    name: 'items',
+    fields: [
+      field.text({ name: 'label' }),
+      field.date({ name: 'when' }),
+      field.group({ name: 'meta', fields: [field.date({ name: 'due' })] })
+    ]
+  })
+  const content = field.blocks({
+    name: 'content',
+    blocks: [
+      { slug: 'ev', fields: [field.text({ name: 'title' }), field.date({ name: 'when' })] },
+      { slug: 'list', fields: [field.array({ name: 'stops', fields: [field.date({ name: 'at' })] })] }
+    ]
+  })
+
+  function stored (f: typeof items | typeof content, rows: unknown): unknown {
+    const decoded = decodeAdminForm([f], new URLSearchParams({ [f.name]: JSON.stringify(rows) }))
+    const result = generateZodSchema([f]).safeParse(decoded)
+    expect(result.success).toBe(true)
+    return result.success ? (result.data as Record<string, unknown>)[f.name] : undefined
+  }
+
+  it('an array row date and time is stored as UTC, a day and a zoned time as sent', () => {
+    expect(stored(items, [
+      { label: '2026-12-01T10:30', when: '2026-12-01T10:30' },
+      { label: 'B', when: '2026-12-01' },
+      { label: 'C', when: '2026-12-01T10:30:00.000Z' }
+    ])).toEqual([
+      { label: '2026-12-01T10:30', when: '2026-12-01T10:30Z' },
+      { label: 'B', when: '2026-12-01' },
+      { label: 'C', when: '2026-12-01T10:30:00.000Z' }
+    ])
+  })
+
+  it('a date in a group inside an array row is stored as UTC', () => {
+    expect(stored(items, [{ label: 'A', meta: { due: '2026-12-01T10:30:15' } }]))
+      .toEqual([{ label: 'A', meta: { due: '2026-12-01T10:30:15Z' } }])
+  })
+
+  it('a block date, and a date in an array inside a block, are stored as UTC', () => {
+    expect(stored(content, [
+      { blockType: 'ev', title: 'T', when: '2026-12-01T10:30' },
+      { blockType: 'list', stops: [{ at: '2026-12-02T08:00' }] }
+    ])).toEqual([
+      { blockType: 'ev', title: 'T', when: '2026-12-01T10:30Z' },
+      { blockType: 'list', stops: [{ at: '2026-12-02T08:00Z' }] }
+    ])
   })
 })
