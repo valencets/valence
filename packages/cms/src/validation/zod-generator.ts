@@ -145,12 +145,16 @@ function isIsoDate (val: string): boolean {
   return isCalendarDay(Number(year), Number(month), Number(day)) && isClockTime(time)
 }
 
+// A date and time with no zone, T or space between them
+const ZONELESS_DATE_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/
+
 function buildDateSchema (_field: FieldConfig): ZodTypeAny {
-  // postgres.js sends a date through new Date(), which cannot read an hour-only zone: spell it +05:00
+  // postgres.js sends a date through new Date(), which cannot read an hour-only zone: spell it +05:00.
+  // It would read a time with no zone in the server's zone: the admin and publish_at mean UTC, so say Z.
   return z.string()
     .refine((val) => !isBlankString(val), { message: REQUIRED_MESSAGE, abort: true })
     .refine(isIsoDate, { message: 'Must be an ISO 8601 date' })
-    .transform(val => val.replace(/(:\d{2}(?:\.\d+)?[+-]\d{2})$/, '$1:00'))
+    .transform(val => val.replace(/(:\d{2}(?:\.\d+)?[+-]\d{2})$/, '$1:00').replace(ZONELESS_DATE_TIME, '$1T$2Z'))
 }
 
 function buildSlugSchema (_field: FieldConfig): ZodTypeAny {
