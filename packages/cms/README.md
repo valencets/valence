@@ -193,6 +193,12 @@ const updated = await api.update({
   data: { title: 'Updated' }
 })
 
+// Every create and update is checked against the fields, as REST checks it: a create the
+// whole document, an update only the fields it sends. A refusal is an INVALID_INPUT error,
+// "Validation failed: title: Required", and nothing is written. Pass arrays and objects
+// (multiselect, array, blocks, group, json) as values, not JSON text.
+const refused = await api.create({ collection: 'posts', data: { title: '', slug: 'empty' } })
+
 // Delete (soft delete)
 const deleted = await api.delete({ collection: 'posts', id: 'uuid-here' })
 
@@ -480,7 +486,7 @@ const access: CollectionAccess = {
 
 Lifecycle hooks for collections. Hooks execute sequentially. Return data to transform it through the chain, or `undefined` to pass through.
 
-A create or update runs, in order: the fields' `beforeValidate`, the collection's `beforeValidate`, the collection's `beforeChange`, the fields' `beforeChange`, the write (inside `beforePublish`/`afterPublish` when publishing), the fields' `afterChange`, and the collection's `afterChange`. The `beforeValidate` hooks run before validation on every path (the REST API and the admin run them, validate what they return, and tell the Local API not to run them again), so a `beforeValidate` hook can fill in a required field, as in the slug example below. They see the input as sent: admin form values are strings. Custom routes can do the same with `runBeforeValidate(collection, data, id?)` and `api.create({ ..., skipBeforeValidate: true })`.
+A create or update runs, in order: the fields' `beforeValidate`, the collection's `beforeValidate`, field validation, the collection's `beforeChange`, the fields' `beforeChange`, the write (inside `beforePublish`/`afterPublish` when publishing), the fields' `afterChange`, and the collection's `afterChange`. The `beforeValidate` hooks run before validation on every path (the REST API and the admin run them, validate what they return, and tell the Local API not to run them again), so a `beforeValidate` hook can fill in a required field, as in the slug example below. They see the input as sent: admin form values are strings. Custom routes can do the same with `runBeforeValidate(collection, data, id?)` and `api.create({ ..., skipBeforeValidate: true })`; the Local API still validates what they pass unless they also pass `skipValidation: true`.
 
 The change hooks run inside the write's transaction: an error fails the write and rolls it back, and what the last `afterChange` returns is what the caller gets. They receive `args.db` (`findByID`, `find`, `update`, `lock`), bound to that transaction; its writes run no hooks. `lock(collection)` holds a per-collection lock until the transaction ends, so writes whose hooks read and then decide (a tree move) take turns. Take it before the hook writes any row, and when a hook locks several collections, in the same order everywhere; otherwise two writes can deadlock and Postgres fails one of them. Do not await slow side effects such as webhooks in them, as the transaction stays open until they finish.
 

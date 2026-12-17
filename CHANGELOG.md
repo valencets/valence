@@ -214,8 +214,8 @@ datetime inputs and `publish_at` already read it. REST filters (`?starts=2027-01
 admin list's `filter_<name>` read it the same way, on date fields and on `created_at`,
 `updated_at`, `deleted_at` and `publish_at`, so a client that writes and filters with one string
 finds its row; they used to read it in the server's zone. A client that meant the server's local
-time must send the offset. The Local API and GraphQL still pass the value through as sent (Known
-gaps).
+time must send the offset. Local API and GraphQL writes read it as UTC too (below); a Local API
+`find` filter still passes it through (Known gaps).
 
 **@valencets/cms: a write to a localized field that names no locale goes to the default
 locale.** A Local API `create` or REST `POST` with no locale stored the bare value in the JSONB
@@ -227,6 +227,34 @@ is on create and merged locale by locale on update, so an update can no longer r
 by leaving it out of the object: send `{ es: null }` to clear one. `createLocalApi` takes the
 locale codes as `options.locales` (default: just `defaultLocale`); `buildCms` passes them. Apps
 without `localization` are unchanged.
+
+**@valencets/cms: the Local API validates what it writes, as REST does.** `api.create` checks the
+document and `api.update` checks the fields it is given against the schemas REST uses, after the
+`beforeValidate` hooks; a draft create on a versioned collection checks only the fields sent. A
+refusal is `INVALID_INPUT` with REST's message (`Validation failed: title: Required; status: ...`)
+and nothing is written. Input the Local API used to store and now refuses: `''` or spaces in a
+required text, textarea or richtext field (and a required field left out of a create); a fraction
+or text in a whole-number field, or a number outside INTEGER; a select or multiselect value that is
+not an option; a relation or media id that is not a UUID; a date that is not an ISO 8601 date (it
+failed in Postgres as `INTERNAL`); JSON text that does not parse in a json field; and an array,
+blocks, group or multiselect value given as JSON text (`tags: JSON.stringify(['a'])`, which was
+stored as one JSON string): pass the array or object itself. A value that names its locales
+(`{ en: 'Hello', es: '' }`) is checked locale by locale. A blank optional value is now stored as
+`null`, and a zone-less date and time as UTC, as REST stores them. Keys that are not fields
+(`_status`, `publish_at`, upload columns) pass through. Code that has already validated, as the
+REST API and the admin have, passes `skipValidation: true`. Everything that writes through the
+Local API is covered: GraphQL mutations, the media upload, plugins and your own code.
+
+**@valencets/graphql: `update<Type>` takes `<Type>UpdateInput`, and errors carry a code.** The
+update mutation's `data` argument is a new input type with every field optional, so an update
+sends only what it changes; it used the create input, which made every required field mandatory.
+A query whose variables are typed `$data: PostInput!` for `updatePost` must say
+`PostUpdateInput!`. Every error that comes from the Local API now has `extensions.code` set to
+its code (`INVALID_INPUT`, `NOT_FOUND`, `INTERNAL`); a refused write answers
+`Validation failed: ...` with `INVALID_INPUT`. A group, array or blocks field (a String in the
+schema) is decoded from JSON text before it is written; it used to be stored as a JSON string
+that read back as an error. Text that does not parse is refused as `Validation failed: <field>:
+Invalid JSON`.
 
 ### Fixes and additions
 
@@ -431,6 +459,10 @@ without `localization` are unchanged.
   text). A Local API update of an id that does not exist (or is deleted) is `NOT_FOUND`; it handed
   `undefined` to the after hooks and could fail as `INTERNAL` "Cannot read properties of undefined".
 
+- cms: a `json` field takes the value itself (an array, object, number or boolean) as well as JSON
+  text, over REST, the admin's validator and the Local API; REST refused anything but text. A
+  `date` field passed to the Local API as a `Date` is written as its UTC time.
+
 ### Known gaps
 
 - cms: the Local API's `DocumentData` type has no room for a value per locale, so TypeScript
@@ -439,16 +471,16 @@ without `localization` are unchanged.
   value per locale when written without a locale.
 - cms: with `fallback: false`, `?search=` (and the Local API `search`) still matches text in any
   locale, so a row can come back with the searched field `null` in the locale asked for.
-- graphql: `update<Type>` uses the create input type, so a required field must be sent on
-  every update, even one that changes another field.
-- cms: GraphQL and the Local API read a zone-less date and time for a date field
-  (`2026-12-01T10:00`) in the Node process's zone (postgres.js passes it through `new Date()`):
-  on a server in Chicago it is stored as 16:00 UTC, and a Local API `find` filter reads it the
-  same way. REST and the admin (writes and filters) read it as UTC. A date alone, or a time with
-  `Z` or an offset, is stored as sent. Send a zone to be safe. GraphQL list queries take no
-  filters.
-- cms: blank values are checked by REST and the admin only. The Local API and GraphQL mutations
-  run no field validation; a Local API create stores `''` in a required text.
+- cms: a Local API `find` filter on a date (`where: { due: '2026-12-01T10:00' }`) reads a zone-less
+  time in the Node process's zone; writes on every path, and REST and admin filters, read it as
+  UTC. GraphQL list queries take no filters.
+- cms: validation runs before the `beforeChange` hooks, so a value a `beforeChange` hook writes
+  is not checked, on any path. `api.updateGlobal` and `publish` with no data still run no field
+  validation, and publishing a draft does not check that its required fields are filled.
+- cms: a relation with `hasMany: true` has a single UUID column and is validated as one UUID.
+- cms: a `json` field written through the Local API as JSON text (`meta: '{"a":1}'`) is stored as
+  one JSON string, not the object it holds (checked in Postgres); pass the value itself. REST and
+  the media upload's `sizes` send text the same way and are likely affected; not checked.
 - cms: `defaultValue` is applied by the application, not the database: the generated DDL has no
   `DEFAULT`, so rows inserted with raw SQL, and existing rows when a column is added, get `NULL`.
   Defaults inside group, array and blocks fields are not filled, and nothing warns about one.

@@ -70,6 +70,13 @@ src/
 - **Defaults and field access:** `applyFieldDefaults` (`schema/field-defaults.ts`) fills a create before
   hooks; the Local API write filter then swaps a value whose `access.create` refuses the caller for the
   field's default, so a field a create may not set starts on its default, not `NULL`.
+- **Validation on every path:** `validation/validate-document.ts` (`validateDocument`,
+  `validationMessage`) runs the REST schemas inside the Local API: create checks the document (a
+  draft only the fields sent), update the fields sent, after `beforeValidate`. Refusals are
+  `INVALID_INPUT` "Validation failed: path: message; ...", the text REST and the admin show. REST and
+  the admin validate first (the admin with condition-aware schemas) and pass `skipValidation: true`;
+  anything else that writes (GraphQL, media upload, plugins, user code) is checked. Keys that are not
+  fields pass through. A json field takes text or the value itself; a date a string or a `Date`.
 - **Localized writes:** a localized column is JSONB keyed by locale. In `api/local-api.ts` a create
   or update always writes one locale: `args.locale`, else `defaultLocale` (`wrapLocalizedFields` on
   create, `mergeLocalizedUpdate` on update, which also checks names with `getValidFieldNames`). Never
