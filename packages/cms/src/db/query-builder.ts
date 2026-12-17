@@ -9,6 +9,9 @@ import { flattenFields } from '../schema/field-utils.js'
 import { safeQuery } from './safe-query.js'
 import { getColumnType } from './column-map.js'
 
+// An UPDATE must set something; this sets nothing and still returns the row
+const NO_OP_SET = '"id" = "id"'
+
 const VALID_TS_LANGUAGES = new Set([
   'simple', 'arabic', 'armenian', 'basque', 'catalan', 'danish', 'dutch',
   'english', 'finnish', 'french', 'german', 'greek', 'hindi', 'hungarian',
@@ -403,7 +406,8 @@ function createBuilder (
       if (dataErr) return errAsync(dataErr)
       const keys = Object.keys(data)
       const whereParams = getWhereValues(g.resolved)
-      const setClauses = keys.map((k, i) => `"${k}" = $${whereParams.length + i + 1}`).join(', ')
+      // Nothing to set (hooks may drop every field): a no-op that still finds, locks and returns the row
+      const setClauses = keys.length === 0 ? NO_OP_SET : keys.map((k, i) => `"${k}" = $${whereParams.length + i + 1}`).join(', ')
       const table = `"${state.slug}"`
       return executeQuery<T[]>(pool, `UPDATE ${table} SET ${setClauses}${buildWhereSql(g.resolved)} RETURNING *`, [...whereParams, ...Object.values(data)])
         .map(rows => rows[0] as T)

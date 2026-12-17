@@ -19,6 +19,9 @@ import { runHooks } from '../hooks/hook-runner.js'
 import { runFieldHooks } from '../hooks/field-hook-runner.js'
 import { runBeforeValidate } from '../hooks/before-validate.js'
 
+// An UPDATE must set something; this sets nothing and still returns the row
+const NO_OP_SET = '"id" = "id"'
+
 export interface FindArgs {
   readonly collection: string
   readonly where?: Record<string, string | number | boolean | null> | undefined
@@ -265,7 +268,7 @@ function mergeLocalizedUpdate (
   data: DocumentData,
   locale: string,
   keepLocaleValues?: ReadonlySet<string>
-): ResultAsync<DocumentRow, CmsError> {
+): ResultAsync<DocumentRow | undefined, CmsError> {
   const slug = col.slug
   const localizedNames = new Set(flattenFields(col.fields).filter(f => f.localized).map(f => f.name))
   // The same names the plain update allows, so an unknown field is refused here, not by Postgres
@@ -300,9 +303,17 @@ function mergeLocalizedUpdate (
 
   paramIdx++
   params.push(id)
-  const sql = `UPDATE "${slug}" SET ${setClauses.join(', ')} WHERE "id" = $${paramIdx} AND "deleted_at" IS NULL RETURNING *`
+  // Nothing to set: a no-op that still finds, locks and returns the row
+  const setSql = setClauses.length === 0 ? NO_OP_SET : setClauses.join(', ')
+  const sql = `UPDATE "${slug}" SET ${setSql} WHERE "id" = $${paramIdx} AND "deleted_at" IS NULL RETURNING *`
   return safeQuery<DocumentRow[]>(pool, sql, params)
-    .map(rows => rows[0] as DocumentRow)
+    .map(rows => rows[0] as DocumentRow | undefined)
+}
+
+// UPDATE ... RETURNING gives no row for an id that is gone; the after hooks would get undefined
+function foundRow (row: DocumentRow | undefined, collection: string, id: string): ResultAsync<DocumentRow, CmsError> {
+  if (row === undefined) return errAsync({ code: CmsErrorCode.NOT_FOUND, message: `${collection} ${id} not found` })
+  return okAsync(row)
 }
 
 /**
@@ -523,9 +534,10 @@ export function createLocalApi (
             const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
             // With a locale, localized columns merge that one locale into their JSONB; the hooks
             // around the write are the same either way.
-            const write = (writeData: DocumentData): ResultAsync<DocumentRow, CmsError> => mergeLocale
+            const write = (writeData: DocumentData): ResultAsync<DocumentRow, CmsError> => (mergeLocale
               ? mergeLocalizedUpdate(txPool, col.value, args.id, writeData, mergeLocale, keepLocaleValues)
-              : txQb.query(args.collection).includeDrafts().where('id', args.id).update(writeData)
+              : txQb.query(args.collection).includeDrafts().where('id', args.id).update<DocumentRow | undefined>(writeData)
+            ).andThen(row => foundRow(row, args.collection, args.id))
 
             const ctx: WriteHookContext = { col: col.value, id: args.id, db: createHookDb(txQb, txPool) }
             const changedData = await unwrapTx(runBeforeChange(ctx, updateData)) as DocumentData
