@@ -394,6 +394,9 @@ export function createLocalApi (
     ? undefined
     : new Set(options?.locales ?? [defaultLocale])
   const qb = createQueryBuilder(pool, collections, defaultLocale, readOptions)
+  // Without localization a field marked localized keeps a plain column: a locale there would
+  // wrap a write as { es: ... } ("[object Object]" in a TEXT column) or read with ->> from text
+  const usedLocale = (locale: string | undefined): string | undefined => defaultLocale === undefined ? undefined : locale
 
   function applyReadFilter (doc: DocumentRow, collectionSlug: string): DocumentRow {
     const col = collections.get(collectionSlug)
@@ -422,7 +425,8 @@ export function createLocalApi (
       const executeFind = (): ResultAsync<DocumentRow[] | PaginatedResult<DocumentRow>, CmsError> => {
         let builder = qb.query(args.collection)
         if (args.includeDrafts) builder = builder.includeDrafts()
-        if (args.locale) builder = builder.locale(args.locale)
+        const locale = usedLocale(args.locale)
+        if (locale) builder = builder.locale(locale)
         if (args.whereClause) builder = builder.whereClause(args.whereClause)
         if (args.where) {
           for (const [k, v] of Object.entries(args.where)) {
@@ -468,7 +472,8 @@ export function createLocalApi (
 
       const beforeReadHooks = col.value.hooks?.beforeRead
       const query = qb.query(args.collection)
-      const base = args.locale ? query.locale(args.locale) : query
+      const locale = usedLocale(args.locale)
+      const base = locale ? query.locale(locale) : query
       const executeFindByID = (): ResultAsync<DocumentRow | null, CmsError> =>
         (args.includeDrafts === true ? base.includeDrafts() : base)
           .where('id', args.id)
@@ -505,6 +510,7 @@ export function createLocalApi (
           : given
 
       const fields = col.value.fields
+      const locale = usedLocale(args.locale)
 
       const executeCreate = (createData: DocumentData): ResultAsync<DocumentRow, CmsError> =>
         ResultAsync.fromPromise(
@@ -517,8 +523,8 @@ export function createLocalApi (
             const filteredData = applyWriteFilter(changedData as DocumentData, args.collection, 'create')
             // Wrapped last, as update merges last: the hooks see the value written, not { [locale]: value }.
             // No locale means the default one: a bare value in the JSONB column read null in every locale.
-            const insertData = args.locale
-              ? wrapLocalizedFields(filteredData, fields, args.locale)
+            const insertData = locale
+              ? wrapLocalizedFields(filteredData, fields, locale)
               : defaultLocale !== undefined ? wrapLocalizedFields(filteredData, fields, defaultLocale, localeCodes) : filteredData
             const result = await unwrapTx(txQb.query(args.collection).insert(insertData))
             const afterResult = await unwrapTx(runAfterChange(ctx, result, result.id))
@@ -529,7 +535,7 @@ export function createLocalApi (
 
       // Checked after beforeValidate, as REST does; drafts may leave required fields out
       const mode: ValidationMode = isVersioned && args.draft ? 'draft' : 'create'
-      const keepLocaleValues = args.locale === undefined ? localeCodes : undefined
+      const keepLocaleValues = locale === undefined ? localeCodes : undefined
       const checkThenCreate = (checkData: DocumentData): ResultAsync<DocumentRow, CmsError> => args.skipValidation === true
         ? executeCreate(checkData)
         : checkFields(fields, checkData, mode, keepLocaleValues).andThen(executeCreate)
@@ -556,8 +562,9 @@ export function createLocalApi (
 
       const localizedNames = new Set(flattenFields(col.value.fields).filter(f => f.localized).map(f => f.name))
       // No locale means the default one; replacing the column would drop the other locales
-      const mergeLocale = localizedNames.size > 0 ? args.locale ?? defaultLocale : undefined
-      const keepLocaleValues = args.locale === undefined ? localeCodes : undefined
+      const locale = usedLocale(args.locale)
+      const mergeLocale = localizedNames.size > 0 ? locale ?? defaultLocale : undefined
+      const keepLocaleValues = locale === undefined ? localeCodes : undefined
 
       const executeUpdate = (updateData: DocumentData): ResultAsync<DocumentRow, CmsError> =>
         ResultAsync.fromPromise(
