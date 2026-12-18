@@ -129,7 +129,7 @@ const media = collection({
 })
 ```
 
-When `upload: true`, the CMS auto-injects `filename`, `mimeType`, `filesize`, `storedPath`, and `altText` fields. Reference media from other collections with `field.media()`:
+When `upload: true`, the CMS adds `filename`, `mimeType`, `filesize`, `storedPath`, and `altText` fields (a field you declare with one of those names is kept as yours), and `generateCreateTableSql` writes their columns. `upload` also takes options: `mimeTypes`, `maxFileSize` (bytes, 10 MB at most), `imageSizes` (Sharp variants, stored in a `sizes` column), `focalPoint` and `formats`. Every upload to `POST /media/upload?collection=media` creates one document. Reference media from other collections with `field.media()`; in the admin its file picker uploads to the `relationTo` collection and keeps the new document's id:
 
 ```typescript
 const posts = collection({

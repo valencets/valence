@@ -271,6 +271,7 @@ fieldset legend {
   box-shadow: inset 0 0 0 1px oklch(0.90 0.19 159.5 / 0.1);
 }
 .array-field { display: flex; flex-direction: column; gap: 0.5rem; }
+.array-rows { display: flex; flex-direction: column; gap: 0.75rem; }
 .array-add {
   align-self: flex-start;
   background: var(--km-surface-container);
@@ -285,7 +286,8 @@ fieldset legend {
 
 /* --- Blocks field --- */
 .blocks-field { display: flex; flex-direction: column; gap: 0.75rem; }
-.blocks-item {
+.blocks-item,
+.array-row {
   border: 1px solid var(--km-outline-variant, oklch(0.37 0.03 151 / 0.15));
   border-radius: 0.5rem;
   padding: 1rem;
@@ -299,7 +301,8 @@ fieldset legend {
   color: var(--km-on-surface-variant);
   padding: 0 0.5rem;
 }
-.blocks-remove {
+.blocks-remove,
+.array-remove {
   align-self: flex-end;
   background: none;
   border: 1px solid oklch(0.64 0.21 25.33);
@@ -309,7 +312,8 @@ fieldset legend {
   font-size: 0.75rem;
   cursor: pointer;
 }
-.blocks-remove:hover { background: oklch(0.64 0.21 25.33); color: oklch(1 0 0); }
+.blocks-remove:hover,
+.array-remove:hover { background: oklch(0.64 0.21 25.33); color: oklch(1 0 0); }
 .blocks-add { display: flex; gap: 0.5rem; align-items: center; }
 .blocks-type-select {
   background: var(--km-surface-container);

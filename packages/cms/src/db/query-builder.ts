@@ -5,7 +5,12 @@ import { CmsErrorCode } from '../schema/types.js'
 import type { CmsError } from '../schema/types.js'
 import type { WhereOperator, PaginatedResult, SqlValue, WhereClause, WhereCondition } from './query-types.js'
 import { isValidIdentifier, getValidFieldNames, isAllowedField } from './sql-sanitize.js'
+import { flattenFields } from '../schema/field-utils.js'
 import { safeQuery } from './safe-query.js'
+import { getColumnType } from './column-map.js'
+
+// An UPDATE must set something; this sets nothing and still returns the row
+const NO_OP_SET = '"id" = "id"'
 
 const VALID_TS_LANGUAGES = new Set([
   'simple', 'arabic', 'armenian', 'basque', 'catalan', 'danish', 'dutch',
@@ -50,7 +55,13 @@ interface QueryState {
   readonly searchLanguage: string
   readonly locale: string | null
   readonly defaultLocale: string | null
+  /** Read the default locale's value where the asked locale has none (`localization.fallback`). */
+  readonly fallback: boolean
   readonly localizedFields: ReadonlySet<string>
+  /** SQL type for localized fields whose value is not text (number, boolean, date). */
+  readonly localizedTypes: ReadonlyMap<string, string>
+  /** Localized fields whose own column would be JSONB (group, array, json, multiselect, blocks). */
+  readonly localizedJson: ReadonlySet<string>
 }
 
 const OPERATOR_SQL: Record<WhereOperator, string> = {
@@ -88,18 +99,52 @@ function validateDataKeys (data: DocumentData, allowedFields: Set<string>): CmsE
   return null
 }
 
+// Column types whose localized JSONB value is cast back from text; the rest stay text
+const TYPED_LOCALIZED_COLUMNS: ReadonlySet<string> = new Set(['INTEGER', 'NUMERIC', 'BOOLEAN', 'TIMESTAMPTZ'])
+
 function escapeLocale (code: string): string {
   return code.replace(/'/g, "''")
 }
 
+function localeExtract (state: QueryState, locale: string, f: string): string {
+  const own = `"${f}"->>'${escapeLocale(locale)}'`
+  const text = state.fallback
+    ? `COALESCE(${own}, "${f}"->>'${escapeLocale(state.defaultLocale ?? locale)}')`
+    : own
+  // ->> yields text: cast back to the column's own type so numbers sort and compare as numbers.
+  // JSONB can hold a value the type refuses (1.5 in an integer field); a plain cast would fail
+  // the whole query, so such a value reads as null instead.
+  const sqlType = state.localizedTypes.get(f)
+  if (sqlType === undefined) return text
+  return `(CASE WHEN pg_input_is_valid(${text}, '${sqlType.toLowerCase()}') THEN (${text})::${sqlType} END)`
+}
+
+/**
+ * The SQL for a column in WHERE and ORDER BY. With a locale, a localized column means its
+ * text in that locale: the bare name is ambiguous against the `AS "<name>"` extract in the
+ * select list, and comparing the JSONB object with a text value never matches.
+ */
+function columnSql (state: QueryState, f: string): string {
+  if (state.locale === null || !state.localizedFields.has(f)) return `"${f}"`
+  return localeExtract(state, state.locale, f)
+}
+
+// A group, array, json, multiselect or blocks value is JSON itself: read with ->, so it comes
+// back as the array or object, not as its JSON text. A JSON null is no value, so it falls back.
+function jsonLocaleExtract (state: QueryState, locale: string, f: string): string {
+  const own = `NULLIF("${f}"->'${escapeLocale(locale)}', 'null'::jsonb)`
+  return state.fallback
+    ? `COALESCE(${own}, "${f}"->'${escapeLocale(state.defaultLocale ?? locale)}')`
+    : own
+}
+
 function buildLocaleExtracts (state: QueryState): string {
-  if (state.locale === null || state.localizedFields.size === 0) return ''
-  const defaultLocale = state.defaultLocale ?? state.locale
-  const safeLocale = escapeLocale(state.locale)
-  const safeDefault = escapeLocale(defaultLocale)
-  return [...state.localizedFields].map(f =>
-    `COALESCE("${f}"->>'${safeLocale}', "${f}"->>'${safeDefault}') AS "${f}"`
-  ).join(', ')
+  const locale = state.locale
+  if (locale === null || state.localizedFields.size === 0) return ''
+  return [...state.localizedFields].map(f => {
+    const extract = state.localizedJson.has(f) ? jsonLocaleExtract(state, locale, f) : localeExtract(state, locale, f)
+    return `${extract} AS "${f}"`
+  }).join(', ')
 }
 
 function buildSelectSql (state: QueryState, table: string): string {
@@ -132,7 +177,7 @@ function buildWhereSql (state: QueryState): string {
   }
 
   const renderWhere = (w: WhereEntry): string => {
-    const col = `"${w.field}"`
+    const col = columnSql(state, w.field)
     if (w.operator === 'exists') {
       return `${col} ${w.value ? 'IS NOT NULL' : 'IS NULL'}`
     }
@@ -162,7 +207,7 @@ function buildWhereSql (state: QueryState): string {
 
 function buildOrderSql (state: QueryState): string {
   if (state.orderBys.length > 0) {
-    const parts = state.orderBys.map(o => `"${o.field}" ${o.direction.toUpperCase()}`)
+    const parts = state.orderBys.map(o => `${columnSql(state, o.field)} ${o.direction.toUpperCase()}`)
     return ` ORDER BY ${parts.join(', ')}`
   }
   if (state.searchQuery !== null) {
@@ -237,8 +282,14 @@ function createBuilder (
     const fieldErr = validateFields(state, allowedFields)
     if (fieldErr) return { error: fieldErr }
     const isVersioned = result.value.versions?.drafts === true
-    const localizedFields = new Set(collection.fields.filter(f => f.localized === true).map(f => f.name))
-    return { allowedFields, localizedFields, resolved: { ...state, isVersioned } }
+    const localized = flattenFields(collection.fields).filter(f => f.localized === true)
+    const localizedFields = new Set(localized.map(f => f.name))
+    const localizedTypes = new Map(localized.flatMap(f => {
+      const sqlType = getColumnType(f)
+      return TYPED_LOCALIZED_COLUMNS.has(sqlType) ? [[f.name, sqlType] as const] : []
+    }))
+    const localizedJson = new Set(localized.filter(f => getColumnType(f) === 'JSONB').map(f => f.name))
+    return { allowedFields, localizedFields, resolved: { ...state, isVersioned, localizedTypes, localizedJson } }
   }
 
   function whereImpl (fieldOrName: string, operatorOrValue: SqlValue | WhereOperator, maybeValue?: SqlValue): CollectionQueryBuilder {
@@ -370,7 +421,8 @@ function createBuilder (
       if (dataErr) return errAsync(dataErr)
       const keys = Object.keys(data)
       const whereParams = getWhereValues(g.resolved)
-      const setClauses = keys.map((k, i) => `"${k}" = $${whereParams.length + i + 1}`).join(', ')
+      // Nothing to set (hooks may drop every field): a no-op that still finds, locks and returns the row
+      const setClauses = keys.length === 0 ? NO_OP_SET : keys.map((k, i) => `"${k}" = $${whereParams.length + i + 1}`).join(', ')
       const table = `"${state.slug}"`
       return executeQuery<T[]>(pool, `UPDATE ${table} SET ${setClauses}${buildWhereSql(g.resolved)} RETURNING *`, [...whereParams, ...Object.values(data)])
         .map(rows => rows[0] as T)
@@ -419,7 +471,16 @@ export interface QueryBuilderFactory {
   query (slug: string): CollectionQueryBuilder
 }
 
-export function createQueryBuilder (pool: DbPool, registry: CollectionRegistry, defaultLocale?: string): QueryBuilderFactory {
+/**
+ * `options.fallback` (default true): a localized read in a locale with no value gets the
+ * default locale's value; false gets null.
+ */
+export function createQueryBuilder (
+  pool: DbPool,
+  registry: CollectionRegistry,
+  defaultLocale?: string,
+  options?: { readonly fallback?: boolean | undefined }
+): QueryBuilderFactory {
   return {
     query (slug: string): CollectionQueryBuilder {
       return createBuilder(pool, registry, {
@@ -435,7 +496,10 @@ export function createQueryBuilder (pool: DbPool, registry: CollectionRegistry, 
         searchLanguage: 'english',
         locale: null,
         defaultLocale: defaultLocale ?? null,
-        localizedFields: new Set<string>()
+        fallback: options?.fallback !== false,
+        localizedFields: new Set<string>(),
+        localizedTypes: new Map<string, string>(),
+        localizedJson: new Set<string>()
       })
     }
   }

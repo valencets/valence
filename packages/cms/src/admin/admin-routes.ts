@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { ResultAsync, fromThrowable, ok } from '@valencets/resultkit'
+import { ResultAsync, err, fromThrowable, ok } from '@valencets/resultkit'
 import type { Result } from '@valencets/resultkit'
 
 import type { CmsError } from '../schema/types.js'
@@ -13,13 +13,19 @@ import { renderAdminLayout } from './layout.js'
 import { renderDashboard } from './dashboard.js'
 import { renderListView } from './list-view.js'
 import type { ListViewPagination } from './list-view.js'
+import { readListFilters } from './list-filters.js'
 import { renderEditView, renderFormFieldsFragment } from './edit-view.js'
+import type { EditViewLocaleConfig } from './edit-view.js'
+import type { LocalizationConfig } from '../config/cms-config.js'
 import type { RelationContext } from './field-renderers.js'
 import { createLocalApi } from '../api/local-api.js'
 import { createGlobalRegistry } from '../schema/registry.js'
+import { hasLocalizedFields } from '../schema/field-utils.js'
+import { applyFieldDefaults } from '../schema/field-defaults.js'
 import { createSession, validateSession, destroySession, buildSessionCookie, buildExpiredSessionCookie, DEFAULT_SESSION_MAX_AGE } from '../auth/session.js'
 import { verifyPassword } from '../auth/password.js'
 import { parseCookie } from '../auth/cookie.js'
+import { createAdminCsrfStore } from './csrf-store.js'
 import { renderLoginPage } from './login-view.js'
 import { renderAnalyticsView } from './analytics-view.js'
 import { renderRevisionList, renderRevisionDiff } from './revision-view.js'
@@ -27,13 +33,19 @@ import { saveRevision, getRevisions, getRevision } from '../db/revision-queries.
 import { safeQuery } from '../db/safe-query.js'
 import { getValidFieldNames, isAllowedField } from '../db/sql-sanitize.js'
 import type { PaginatedResult } from '../db/query-types.js'
-import { readStringBody } from '../api/read-body.js'
+import { readStringBody, bodyErrorStatus, closeIfTooLarge } from '../api/read-body.js'
 import { createRateLimiter } from '../auth/rate-limit.js'
 import { generateConditionalSchema, generateConditionalPartialSchema } from '../validation/zod-generator.js'
+import { validationMessage } from '../validation/validate-document.js'
 import { setFlashCookie, readFlash, clearFlashCookie } from './flash.js'
+import { decodeAdminForm, toFormSnapshot } from './form-body.js'
+import type { AdminFormData, AdminFormValue } from './form-body.js'
+import { resolvePublishAt, publishAtFromAdminInput } from '../api/publish-at.js'
+import type { PublishAtError, ScheduleIntent } from '../api/publish-at.js'
+import { runBeforeValidate } from '../hooks/before-validate.js'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { generateNonce, setSecurityHeaders, CSP_NONCE_PLACEHOLDER, generateCsrfToken, validateCsrfToken } from '@valencets/core/server'
+import { generateNonce, setSecurityHeaders, CSP_NONCE_PLACEHOLDER } from '@valencets/core/server'
 import { fileURLToPath } from 'node:url'
 
 export type AdminRouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: Record<string, string>) => Promise<void>
@@ -44,6 +56,7 @@ interface AdminOptions {
   readonly telemetrySiteId?: string | undefined
   readonly sessionMaxAge?: number | undefined
   readonly headTags?: readonly string[] | undefined
+  readonly localization?: LocalizationConfig | undefined
 }
 
 function wrapWithAuth (pool: DbPool, handler: AdminRouteHandler): AdminRouteHandler {
@@ -76,6 +89,16 @@ function safeReadFormBody (req: IncomingMessage): ResultAsync<DocumentData, CmsE
   })
 }
 
+/** A collection's edit form, decoded per field type (multiselect, array, blocks, group). */
+function safeReadAdminForm (req: IncomingMessage, col: CollectionConfig): ResultAsync<AdminFormData, CmsError> {
+  return readStringBody(req).map((body) => decodeAdminForm(col.fields, new URLSearchParams(body)))
+}
+
+/** Raw form params, for forms that repeat a key (bulk `ids` checkboxes). */
+function safeReadFormParams (req: IncomingMessage): ResultAsync<URLSearchParams, CmsError> {
+  return readStringBody(req).map((body) => new URLSearchParams(body))
+}
+
 /** Sends HTML with CSP nonce: generates nonce, replaces placeholders, sets security headers. */
 function sendHtml (res: ServerResponse, html: string, statusCode: number = 200): void {
   const nonce = generateNonce()
@@ -97,9 +120,49 @@ function stripUndefined (data: DocumentData): DocumentData {
   return Object.fromEntries(entries) as DocumentData
 }
 
-/** Converts DocumentData values to strings for condition evaluation. */
-function toStringRecord (data: Omit<DocumentData, '_csrf'>): Record<string, string> {
-  return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)]))
+interface AutosaveData {
+  readonly data: DocumentData
+  readonly unsaved: readonly string[]
+}
+
+function formatIssue (issue: { readonly path: readonly PropertyKey[], readonly message: string }): string {
+  return `${issue.path.map(String).join('.')}: ${issue.message}`
+}
+
+// Autosave runs while the editor types, so a field that does not validate yet (a title cleared
+// to retype it) keeps its stored value and the fields that do validate are saved. Writing the
+// raw form strings instead sent '' to number and date columns and failed the whole save.
+function autosaveData (schema: ReturnType<typeof generateConditionalPartialSchema>, data: DocumentData): Result<AutosaveData, string> {
+  const first = schema.safeParse(data)
+  if (first.success) return ok({ data: stripUndefined(first.data as DocumentData), unsaved: [] })
+  const refused = new Set(first.error.issues.map((issue) => String(issue.path[0] ?? '')))
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !refused.has(key)))
+  const second = schema.safeParse(rest)
+  if (!second.success) return err(second.error.issues.map(formatIssue).join('; '))
+  return ok({ data: stripUndefined(second.data as DocumentData), unsaved: first.error.issues.map(formatIssue) })
+}
+
+// The form posts publish_at as a zone-less datetime-local value, read as UTC.
+function resolveAdminPublishAt (col: CollectionConfig, intent: ScheduleIntent, raw: AdminFormValue | undefined, stored?: unknown): Result<string | null | undefined, PublishAtError> {
+  const value = typeof raw === 'string' ? publishAtFromAdminInput(raw) : raw
+  return resolvePublishAt({ drafts: col.versions?.drafts === true, intent, value, stored })
+}
+
+function withSchedule (data: DocumentData, publishAt: string | null | undefined): DocumentData {
+  return publishAt === undefined ? data : { ...data, publish_at: publishAt }
+}
+
+interface ScheduledWrite {
+  readonly data: DocumentData
+  readonly draft: true | undefined
+}
+
+// An edit that sets a schedule saves a draft, as PATCH ?draft=true does over REST.
+function scheduledWrite (col: CollectionConfig, publish: boolean, raw: AdminFormValue | undefined, data: DocumentData, stored: unknown): Result<ScheduledWrite, PublishAtError> {
+  return resolveAdminPublishAt(col, publish ? 'publish' : 'draft', raw, stored).map((publishAt) => ({
+    data: withSchedule(data, publishAt),
+    draft: typeof publishAt === 'string' ? true : undefined
+  }))
 }
 
 function renderErrorPage (
@@ -109,12 +172,13 @@ function renderErrorPage (
   formData: FormSnapshot,
   csrfToken: string,
   toast: FlashMessage,
-  relationContext?: RelationContext
+  relationContext?: RelationContext,
+  localeConfig?: EditViewLocaleConfig
 ): string {
   const docRow = Object.keys(formData).length > 0
     ? formData as FormSnapshot & { id?: string }
     : null
-  const content = renderEditView(col, docRow, csrfToken, relationContext)
+  const content = renderEditView(col, docRow, csrfToken, relationContext, undefined, localeConfig)
   return renderAdminLayout({ title, content, collections: allCollections, toast })
 }
 
@@ -130,33 +194,76 @@ export function createAdminRoutes (
   const allCollections = collections.getAll()
   const headTags = options.headTags
   const globals = createGlobalRegistry()
-  const api = createLocalApi(pool, collections, globals)
-  const CSRF_TTL_MS = 3_600_000
-  const csrfTokens = new Map<string, number>()
+  const localization = options.localization
+  // No `fallback` option on purpose: the admin list always shows the default locale's value
+  // where a translation is missing, so an editor can still find and open the untranslated row.
+  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale, { locales: localization?.locales.map(l => l.code) })
+  const localeCodes = new Set(localization?.locales.map(l => l.code) ?? [])
+  const csrf = createAdminCsrfStore()
   const loginLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 900_000 })
 
-  function evictExpiredTokens (): void {
-    const now = Date.now()
-    for (const [token, createdAt] of csrfTokens) {
-      if (now - createdAt > CSRF_TTL_MS) csrfTokens.delete(token)
-    }
+  // Admin tokens belong to the session that loaded the page (see csrf-store.ts). With
+  // requireAuth: false a browser without a session shares the empty key.
+  function sessionKeyOf (req: IncomingMessage): string {
+    return parseCookie(req.headers.cookie ?? '', 'cms_session') ?? ''
   }
 
-  function validateCsrf (submitted: string): boolean {
-    evictExpiredTokens()
-    for (const [stored] of csrfTokens) {
-      if (validateCsrfToken(submitted, stored)) {
-        csrfTokens.delete(stored)
-        return true
-      }
-    }
-    return false
+  function validateCsrf (submitted: string, req: IncomingMessage): boolean {
+    return csrf.consume(submitted, sessionKeyOf(req))
   }
 
-  function freshCsrfToken (): string {
-    const token = generateCsrfToken()
-    csrfTokens.set(token, Date.now())
-    return token
+  // Autosave posts the edit form's own token every few seconds; using it up would make the
+  // editor's Save Draft or Publish answer 403. It still expires with the TTL, is used up by
+  // the form submit, and only works in the session that loaded the page.
+  function checkCsrfKeep (submitted: string, req: IncomingMessage): boolean {
+    return csrf.check(submitted, sessionKeyOf(req))
+  }
+
+  /**
+   * The locale an admin request works in: `?locale=` when it is a configured locale, else the
+   * default. Undefined when localization is off or the collection has no localized fields, so
+   * those collections read and write exactly as before.
+   */
+  function requestLocale (req: IncomingMessage, col: CollectionConfig): string | undefined {
+    if (localization === undefined || !hasLocalizedFields(col.fields)) return undefined
+    const rawUrl = req.url ?? ''
+    const qIndex = rawUrl.indexOf('?')
+    const requested = new URLSearchParams(qIndex >= 0 ? rawUrl.slice(qIndex + 1) : '').get('locale') ?? ''
+    return localeCodes.has(requested) ? requested : localization.defaultLocale
+  }
+
+  function localeConfigFor (locale: string | undefined): EditViewLocaleConfig | undefined {
+    if (localization === undefined || locale === undefined) return undefined
+    return { currentLocale: locale, defaultLocale: localization.defaultLocale, locales: localization.locales }
+  }
+
+  function listUrl (col: CollectionConfig, locale: string | undefined): string {
+    return locale === undefined ? `/admin/${col.slug}` : `/admin/${col.slug}?locale=${encodeURIComponent(locale)}`
+  }
+
+  function freshCsrfToken (req: IncomingMessage): string {
+    return csrf.issue(sessionKeyOf(req))
+  }
+
+  function freshLoginToken (): string {
+    return csrf.issueLogin()
+  }
+
+  // The edit form never posts `_status`, so an error page rebuilt from the
+  // submitted form alone showed every document as a draft. Read the stored
+  // status instead; never trust one from the request.
+  // Only read when the form sent a time: the edit form sends the stored one back.
+  async function storedPublishAt (col: CollectionConfig, id: string, raw: AdminFormValue | undefined): Promise<unknown> {
+    if (col.versions?.drafts !== true || typeof raw !== 'string' || raw === '') return undefined
+    const found = await api.findByID({ collection: col.slug, id, includeDrafts: true })
+    return found.match((row) => row?.publish_at, () => undefined)
+  }
+
+  async function storedStatus (col: CollectionConfig, id: string): Promise<FormSnapshot> {
+    if (col.versions?.drafts !== true) return {}
+    const found = await api.findByID({ collection: col.slug, id, includeDrafts: true })
+    const status = found.match((row) => row?._status, () => undefined)
+    return typeof status === 'string' ? { _status: status } : {}
   }
 
   async function buildRelationContext (col: CollectionConfig): Promise<RelationContext> {
@@ -165,7 +272,7 @@ export function createAdminRoutes (
       if (f.type !== 'relation' || !('relationTo' in f)) continue
       const relCol = collections.get(f.relationTo)
       if (relCol.isErr()) continue
-      const result = await api.find({ collection: f.relationTo })
+      const result = await api.find({ collection: f.relationTo, locale: localization?.defaultLocale })
       const rows = result.match(
         (r) => r as Array<{ id: string; [key: string]: string | number | boolean | null }>,
         () => []
@@ -236,29 +343,30 @@ export function createAdminRoutes (
   // --- Auth routes (no auth wrap) ---
   routes.set('/admin/login', {
     GET: async (_req, res) => {
-      const token = freshCsrfToken()
+      const token = freshLoginToken()
       const html = renderLoginPage({ csrfToken: token })
       sendHtml(res, html)
     },
     POST: async (req, res) => {
       const bodyResult = await safeReadFormBody(req)
       if (bodyResult.isErr()) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Bad request', csrfToken: token })
-        sendHtml(res, html, 400)
+        closeIfTooLarge(res, bodyResult.error)
+        sendHtml(res, html, bodyErrorStatus(bodyResult.error))
         return
       }
       const formData = bodyResult.value
       const submittedToken = String(formData._csrf ?? '')
-      if (!submittedToken || !validateCsrf(submittedToken)) {
-        const token = freshCsrfToken()
+      if (!submittedToken || !csrf.consumeLogin(submittedToken)) {
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Invalid form submission. Please try again.', csrfToken: token })
         sendHtml(res, html, 403)
         return
       }
       const ip = req.socket.remoteAddress ?? 'unknown'
       if (!loginLimiter.check(ip)) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Too many login attempts. Please try again later.', csrfToken: token })
         sendHtml(res, html, 429)
         return
@@ -266,7 +374,7 @@ export function createAdminRoutes (
       const email = String(formData.email ?? '').trim()
       const password = String(formData.password ?? '')
       if (!email || !password) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Email and password are required.', csrfToken: token })
         sendHtml(res, html, 400)
         return
@@ -278,7 +386,7 @@ export function createAdminRoutes (
         [email]
       )
       if (userResult.isErr()) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'An error occurred. Please try again.', csrfToken: token })
         sendHtml(res, html, 500)
         return
@@ -287,14 +395,14 @@ export function createAdminRoutes (
       if (!user) {
         // Prevent timing-based user enumeration (NEW-06)
         await verifyPassword(password, '$argon2id$v=19$m=65536,t=3,p=4$dummysalt$dummyhash')
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Invalid email or password.', csrfToken: token })
         sendHtml(res, html, 401)
         return
       }
       const verifyResult = await verifyPassword(password, user.password_hash)
       if (verifyResult.isErr() || !verifyResult.value) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Invalid email or password.', csrfToken: token })
         sendHtml(res, html, 401)
         return
@@ -302,7 +410,7 @@ export function createAdminRoutes (
       const sessionMaxAge = options.sessionMaxAge ?? DEFAULT_SESSION_MAX_AGE
       const sessionResult = await createSession(user.id, pool, sessionMaxAge)
       if (sessionResult.isErr()) {
-        const token = freshCsrfToken()
+        const token = freshLoginToken()
         const html = renderLoginPage({ error: 'Could not create session. Please try again.', csrfToken: token })
         sendHtml(res, html, 500)
         return
@@ -324,7 +432,14 @@ export function createAdminRoutes (
       const cookieHeader = req.headers.cookie ?? ''
       const sessionId = parseCookie(cookieHeader, 'cms_session')
       if (sessionId) {
-        await destroySession(sessionId, pool)
+        // If the row is not soft-deleted the session id still works, so say so
+        // and keep the cookie: the logout button on this page can retry.
+        const destroyed = await destroySession(sessionId, pool)
+        if (destroyed.isErr()) {
+          const toast: FlashMessage = { type: 'error', text: 'Logout failed: your session is still active. Try again.' }
+          sendHtml(res, renderAdminLayout({ title: 'Log out', content: '', collections: allCollections, toast }), 500)
+          return
+        }
       }
       const secure = !!(req.socket as { encrypted?: boolean }).encrypted
       res.setHeader('Set-Cookie', buildExpiredSessionCookie(secure))
@@ -386,9 +501,10 @@ export function createAdminRoutes (
       const statsPromises = allCollections.map(async (col) => {
         const countResult = await api.count({ collection: col.slug })
         const count = countResult.match((n) => n, () => 0)
-        const recentResult = await api.find({ collection: col.slug, limit: 5 })
+        // Localized columns are JSONB; read them as text in the default locale for the labels
+        const recentResult = await api.find({ collection: col.slug, limit: 5, locale: localization?.defaultLocale })
         const recent = recentResult.match(
-          (rows) => rows as Array<{ id: string; [key: string]: string | number | boolean | null }>,
+          (rows) => rows as Array<{ id: string; [key: string]: string | number | boolean | Date | null }>,
           () => []
         )
         return {
@@ -433,13 +549,10 @@ export function createAdminRoutes (
         }
         const sort = rawSort
 
-        const filters: Record<string, string> = {}
-        for (const [key, val] of params.entries()) {
-          if (key.startsWith('filter_') && val) {
-            const fieldName = key.slice('filter_'.length)
-            filters[fieldName] = val
-          }
-        }
+        const { viewFilters, queryFilters } = readListFilters(col, params, allowedFields)
+        const locale = requestLocale(req, col)
+        const isUpload = col.upload !== undefined && col.upload !== false
+        const viewMode = isUpload && params.get('view') === 'grid' ? 'grid' : 'table'
 
         const findArgs = {
           collection: col.slug,
@@ -447,12 +560,14 @@ export function createAdminRoutes (
           orderBy: { field: sort, direction: dir },
           page,
           perPage,
-          filters: Object.keys(filters).length > 0 ? filters : undefined
+          filters: Object.keys(queryFilters).length > 0 ? queryFilters : undefined,
+          includeDrafts: true,
+          locale
         }
 
         const result = await api.find(findArgs)
 
-        type DocRow = { id: string; [key: string]: string | number | boolean | null }
+        type DocRow = { id: string; [key: string]: string | number | boolean | Date | null }
         let docs: readonly DocRow[] = []
         let pagination: ListViewPagination | undefined
 
@@ -475,7 +590,7 @@ export function createAdminRoutes (
           () => { docs = [] }
         )
 
-        const listCsrfToken = freshCsrfToken()
+        const listCsrfToken = freshCsrfToken(req)
         const content = renderListView({
           col,
           docs,
@@ -483,8 +598,10 @@ export function createAdminRoutes (
           query,
           sort,
           dir,
-          filters: Object.keys(filters).length > 0 ? filters : undefined,
-          csrfToken: listCsrfToken
+          filters: Object.keys(viewFilters).length > 0 ? viewFilters : undefined,
+          viewMode,
+          csrfToken: listCsrfToken,
+          localeConfig: localeConfigFor(locale)
         })
         const html = renderAdminLayout({
           title: col.labels?.plural ?? col.slug,
@@ -498,10 +615,10 @@ export function createAdminRoutes (
     })
 
     routes.set(`/admin/${col.slug}/new`, {
-      GET: wrap(async (_req, res) => {
-        const token = freshCsrfToken()
+      GET: wrap(async (req, res) => {
+        const token = freshCsrfToken(req)
         const relationContext = await buildRelationContext(col)
-        const content = renderEditView(col, null, token, relationContext)
+        const content = renderEditView(col, null, token, relationContext, undefined, localeConfigFor(requestLocale(req, col)))
         const html = renderAdminLayout({
           title: `New ${col.labels?.singular ?? col.slug}`,
           content,
@@ -511,42 +628,61 @@ export function createAdminRoutes (
         sendHtml(res, html)
       }),
       POST: wrap(async (req, res) => {
-        const bodyResult = await safeReadFormBody(req)
+        const locale = requestLocale(req, col)
+        const localeConfig = localeConfigFor(locale)
+        const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
-          const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, {}, token, { type: 'error', text: 'Bad request' })
-          sendHtml(res, html, 400)
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, {}, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
+          closeIfTooLarge(res, bodyResult.error)
+          sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
         }
         const formData = bodyResult.value
         const submittedToken = String(formData._csrf ?? '')
         const { _csrf, _action, ...data } = formData
-        if (!submittedToken || !validateCsrf(submittedToken)) {
-          const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, data as FormSnapshot, token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
         }
-        const zodSchema = generateConditionalSchema(col.fields, toStringRecord(data))
-        const validation = zodSchema.safeParse(data)
+        const { publish_at: rawPublishAt, ...fields } = data
+        // The form carries every field it shows; a default fills only one it left out
+        const hooked = await runBeforeValidate(col, applyFieldDefaults(col.fields, fields))
+        if (hooked.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${hooked.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const zodSchema = generateConditionalSchema(col.fields, toFormSnapshot(hooked.value))
+        const validation = zodSchema.safeParse(hooked.value)
         if (!validation.success) {
-          const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
-          const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, data as FormSnapshot, token, { type: 'error', text: `Validation failed: ${issues}` })
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: validationMessage(validation.error) }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
         const isDraft = String(_action ?? 'publish') === 'draft'
-        const result = await api.create({ collection: col.slug, data: stripUndefined(validation.data as DocumentData), draft: isDraft })
+        const schedule = resolveAdminPublishAt(col, isDraft ? 'draft' : 'publish', rawPublishAt)
+        if (schedule.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${schedule.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const createData = withSchedule(stripUndefined(validation.data as DocumentData), schedule.value)
+        const result = await api.create({ collection: col.slug, data: createData, draft: isDraft, locale, skipBeforeValidate: true, skipValidation: true })
         result.match(
           () => {
             setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} created successfully` })
-            res.writeHead(302, { Location: `/admin/${col.slug}` })
+            res.writeHead(302, { Location: listUrl(col, locale) })
             res.end()
           },
           (err) => {
-            const token = freshCsrfToken()
-            const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, data as FormSnapshot, token, { type: 'error', text: `Error: ${err.message}` })
+            const token = freshCsrfToken(req)
+            const html = renderErrorPage(col, allCollections, `New ${col.labels?.singular ?? col.slug}`, toFormSnapshot(data), token, { type: 'error', text: `Error: ${err.message}` }, undefined, localeConfig)
             sendHtml(res, html, 400)
           }
         )
@@ -557,8 +693,8 @@ export function createAdminRoutes (
     if (hasConditionalFields) {
       routes.set(`/admin/${col.slug}/new/form-fields`, {
         POST: wrap(async (req, res) => {
-          const bodyResult = await safeReadFormBody(req)
-          const formData: Record<string, string> = bodyResult.isOk() ? bodyResult.value as Record<string, string> : {}
+          const bodyResult = await safeReadAdminForm(req, col)
+          const formData: Record<string, string> = bodyResult.isOk() ? toFormSnapshot(bodyResult.value) : {}
           const relationContext = await buildRelationContext(col)
           const fragment = renderFormFieldsFragment(col, formData, relationContext)
           res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -570,8 +706,8 @@ export function createAdminRoutes (
 
       routes.set(`/admin/${col.slug}/:id/form-fields`, {
         POST: wrap(async (req, res) => {
-          const bodyResult = await safeReadFormBody(req)
-          const formData: Record<string, string> = bodyResult.isOk() ? bodyResult.value as Record<string, string> : {}
+          const bodyResult = await safeReadAdminForm(req, col)
+          const formData: Record<string, string> = bodyResult.isOk() ? toFormSnapshot(bodyResult.value) : {}
           const relationContext = await buildRelationContext(col)
           const fragment = renderFormFieldsFragment(col, formData, relationContext)
           res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -588,13 +724,14 @@ export function createAdminRoutes (
         const bodyResult = await safeReadFormBody(req)
         if (bodyResult.isErr()) {
           setFlashCookie(res, { type: 'error', text: 'Bad request' })
-          res.writeHead(400, { Location: `/admin/${col.slug}/${id}/edit` })
+          closeIfTooLarge(res, bodyResult.error)
+          res.writeHead(bodyErrorStatus(bodyResult.error), { Location: `/admin/${col.slug}/${id}/edit` })
           res.end()
           return
         }
         const formData = bodyResult.value
         const submittedToken = String(formData._csrf ?? '')
-        if (!submittedToken || !validateCsrf(submittedToken)) {
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
           setFlashCookie(res, { type: 'error', text: 'Forbidden: invalid CSRF token' })
           res.writeHead(403, { Location: `/admin/${col.slug}/${id}/edit` })
           res.end()
@@ -616,28 +753,53 @@ export function createAdminRoutes (
       })
     })
 
-    routes.set(`/admin/${col.slug}/bulk`, {
-      POST: wrap(async (req, res) => {
+    routes.set(`/admin/${col.slug}/:id/unpublish`, {
+      POST: wrap(async (req, res, ctx) => {
+        const id = ctx.id ?? ''
+        const editUrl = `/admin/${col.slug}/${id}/edit`
         const bodyResult = await safeReadFormBody(req)
         if (bodyResult.isErr()) {
-          res.writeHead(400, { Location: `/admin/${col.slug}` })
+          setFlashCookie(res, { type: 'error', text: 'Bad request' })
+          closeIfTooLarge(res, bodyResult.error)
+          res.writeHead(bodyErrorStatus(bodyResult.error), { Location: editUrl })
           res.end()
           return
         }
-        const formData = bodyResult.value
-        const submittedToken = String(formData._csrf ?? '')
-        if (!submittedToken || !validateCsrf(submittedToken)) {
+        const submittedToken = String(bodyResult.value._csrf ?? '')
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
+          setFlashCookie(res, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+          res.writeHead(403, { Location: editUrl })
+          res.end()
+          return
+        }
+        const result = await api.unpublish({ collection: col.slug, id })
+        setFlashCookie(res, result.isOk()
+          ? { type: 'success', text: `${col.labels?.singular ?? col.slug} unpublished` }
+          : { type: 'error', text: result.error.message })
+        res.writeHead(302, { Location: editUrl })
+        res.end()
+      })
+    })
+
+    routes.set(`/admin/${col.slug}/bulk`, {
+      POST: wrap(async (req, res) => {
+        const bodyResult = await safeReadFormParams(req)
+        if (bodyResult.isErr()) {
+          closeIfTooLarge(res, bodyResult.error)
+          res.writeHead(bodyErrorStatus(bodyResult.error), { Location: `/admin/${col.slug}` })
+          res.end()
+          return
+        }
+        const formParams = bodyResult.value
+        const submittedToken = formParams.get('_csrf') ?? ''
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
           res.writeHead(403, { Location: `/admin/${col.slug}` })
           res.end()
           return
         }
-        const rawAction = String(formData.action ?? '')
-        const rawIds = formData.ids
-        const ids: readonly string[] = Array.isArray(rawIds)
-          ? (rawIds as string[])
-          : rawIds !== undefined && rawIds !== ''
-            ? [String(rawIds)]
-            : []
+        const rawAction = formParams.get('action') ?? ''
+        // One checkbox per row, all named `ids`
+        const ids: readonly string[] = formParams.getAll('ids').filter(id => id !== '')
 
         const BULK_HANDLERS: Record<string, (id: string) => ResultAsync<DocumentRow, CmsError>> = {
           delete: (id) => api.delete({ collection: col.slug, id }),
@@ -658,10 +820,12 @@ export function createAdminRoutes (
       })
     })
 
+    const editTitle = `Edit ${col.labels?.singular ?? col.slug}`
     routes.set(`/admin/${col.slug}/:id/edit`, {
       GET: wrap(async (req, res, ctx) => {
         const id = ctx.id ?? ''
-        const docResult = await api.findByID({ collection: col.slug, id })
+        // Read raw: the form picks the locale's own value, never another locale's fallback
+        const docResult = await api.findByID({ collection: col.slug, id, includeDrafts: true })
         const doc = docResult.match(
           (row) => row as { id: string, [key: string]: string | number | boolean | null | undefined } | null,
           () => null
@@ -670,9 +834,9 @@ export function createAdminRoutes (
           sendHtml(res, 'Not found', 404)
           return
         }
-        const token = freshCsrfToken()
+        const token = freshCsrfToken(req)
         const relationContext = await buildRelationContext(col)
-        const content = renderEditView(col, doc, token, relationContext)
+        const content = renderEditView(col, doc, token, relationContext, undefined, localeConfigFor(requestLocale(req, col)))
         const html = renderAdminLayout({
           title: `Edit ${col.labels?.singular ?? col.slug}`,
           content,
@@ -683,47 +847,66 @@ export function createAdminRoutes (
       }),
       POST: wrap(async (req, res, ctx) => {
         const id = ctx.id ?? ''
-        const bodyResult = await safeReadFormBody(req)
+        const locale = requestLocale(req, col)
+        const localeConfig = localeConfigFor(locale)
+        const bodyResult = await safeReadAdminForm(req, col)
         if (bodyResult.isErr()) {
-          const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id }, token, { type: 'error', text: 'Bad request' })
-          sendHtml(res, html, 400)
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...await storedStatus(col, id) }, token, { type: 'error', text: 'Bad request' }, undefined, localeConfig)
+          closeIfTooLarge(res, bodyResult.error)
+          sendHtml(res, html, bodyErrorStatus(bodyResult.error))
           return
         }
         const formData = bodyResult.value
         const submittedToken = String(formData._csrf ?? '')
         const { _csrf, _action, ...data } = formData
-        if (!submittedToken || !validateCsrf(submittedToken)) {
-          const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...data } as FormSnapshot, token, { type: 'error', text: 'Forbidden: invalid CSRF token' })
+        if (!submittedToken || !validateCsrf(submittedToken, req)) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: 'Forbidden: invalid CSRF token' }, undefined, localeConfig)
           sendHtml(res, html, 403)
           return
         }
-        const zodSchema = generateConditionalPartialSchema(col.fields, toStringRecord(data))
-        const validation = zodSchema.safeParse(data)
+        const { publish_at: rawPublishAt, ...fields } = data
+        const hooked = await runBeforeValidate(col, fields, id)
+        if (hooked.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${hooked.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(hooked.value))
+        const validation = zodSchema.safeParse(hooked.value)
         if (!validation.success) {
-          const issues = validation.error.issues.map((i: { path: PropertyKey[], message: string }) => `${i.path.join('.')}: ${i.message}`).join('; ')
-          const token = freshCsrfToken()
-          const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...data } as FormSnapshot, token, { type: 'error', text: `Validation failed: ${issues}` })
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: validationMessage(validation.error) }, undefined, localeConfig)
           sendHtml(res, html, 400)
           return
         }
         const shouldPublish = String(_action ?? '') === 'publish'
-        const result = await api.update({ collection: col.slug, id, data: stripUndefined(validation.data as DocumentData), publish: shouldPublish || undefined })
-        result.match(
-          (updated) => {
-            // Save revision on successful update
-            saveRevision(pool, col.slug, id, updated as Record<string, string | number | boolean | null>)
-            setFlashCookie(res, { type: 'success', text: `${col.labels?.singular ?? col.slug} updated successfully` })
-            res.writeHead(302, { Location: `/admin/${col.slug}` })
-            res.end()
-          },
-          (err) => {
-            const token = freshCsrfToken()
-            const html = renderErrorPage(col, allCollections, `Edit ${col.labels?.singular ?? col.slug}`, { id, ...data } as FormSnapshot, token, { type: 'error', text: `Error: ${err.message}` })
-            sendHtml(res, html, 400)
-          }
-        )
+        const write = scheduledWrite(col, shouldPublish, rawPublishAt, stripUndefined(validation.data as DocumentData), await storedPublishAt(col, id, rawPublishAt))
+        if (write.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${write.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        const result = await api.update({ collection: col.slug, id, data: write.value.data, publish: shouldPublish || undefined, draft: write.value.draft, locale, skipBeforeValidate: true, skipValidation: true })
+        if (result.isErr()) {
+          const token = freshCsrfToken(req)
+          const html = renderErrorPage(col, allCollections, editTitle, { id, ...toFormSnapshot(data), ...await storedStatus(col, id) }, token, { type: 'error', text: `Error: ${result.error.message}` }, undefined, localeConfig)
+          sendHtml(res, html, 400)
+          return
+        }
+        // The document is saved either way; a lost revision only gets a
+        // different message, so the editor knows the history has a gap.
+        const label = col.labels?.singular ?? col.slug
+        const revision = await saveRevision(pool, col.slug, id, result.value as Record<string, string | number | boolean | null>)
+        setFlashCookie(res, revision.match(
+          (): FlashMessage => ({ type: 'success', text: `${label} updated successfully` }),
+          (e): FlashMessage => ({ type: 'error', text: `${label} updated, but its revision could not be saved: ${e.message}` })
+        ))
+        res.writeHead(302, { Location: listUrl(col, locale) })
+        res.end()
       })
     })
 
@@ -755,7 +938,7 @@ export function createAdminRoutes (
         const prev = prevResult?.match(r => r, () => null) ?? null
         const oldData = prev?.data ?? {}
         const newData = current?.data ?? {}
-        const content = renderRevisionDiff(col.slug, id, rev, oldData, newData)
+        const content = renderRevisionDiff(col.slug, id, rev, oldData, newData, col.fields)
         const html = renderAdminLayout({
           title: `Revision ${rev} — ${col.labels?.singular ?? col.slug}`,
           content,
@@ -771,31 +954,54 @@ export function createAdminRoutes (
         POST: wrap(async (req, res, ctx) => {
           const id = ctx.id ?? ''
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          const bodyResult = await safeReadFormBody(req)
+          const bodyResult = await safeReadAdminForm(req, col)
           if (bodyResult.isErr()) {
-            res.writeHead(400)
+            closeIfTooLarge(res, bodyResult.error)
+            res.writeHead(bodyErrorStatus(bodyResult.error))
             res.end(JSON.stringify({ success: false, error: 'Bad request' }))
             return
           }
           const formData = bodyResult.value
           const submittedToken = String(formData._csrf ?? '')
-          if (!submittedToken || !validateCsrf(submittedToken)) {
+          if (!submittedToken || !checkCsrfKeep(submittedToken, req)) {
             res.writeHead(403)
             res.end(JSON.stringify({ success: false, error: 'Invalid CSRF token' }))
             return
           }
-          const { _csrf, ...data } = formData
-          const zodSchema = generateConditionalPartialSchema(col.fields, toStringRecord(data))
-          const validation = zodSchema.safeParse(data)
-          const saveData = validation.success
-            ? stripUndefined(validation.data as DocumentData)
-            : stripUndefined(data as DocumentData)
-          const result = await api.update({ collection: col.slug, id, data: saveData })
+          if ((await storedStatus(col, id))._status === 'published') {
+            res.writeHead(409)
+            res.end(JSON.stringify({ success: false, error: 'Autosave is off for published documents; submit the form to keep your changes' }))
+            return
+          }
+          // Autosave saves content only; the schedule changes through Save Draft and its checks.
+          const { _csrf, publish_at: _publishAt, ...data } = formData
+          const hooked = await runBeforeValidate(col, data, id)
+          if (hooked.isErr()) {
+            res.writeHead(400)
+            res.end(JSON.stringify({ success: false, error: hooked.error.message }))
+            return
+          }
+          const zodSchema = generateConditionalPartialSchema(col.fields, toFormSnapshot(hooked.value))
+          const parsed = autosaveData(zodSchema, hooked.value as DocumentData)
+          if (parsed.isErr()) {
+            res.writeHead(400)
+            res.end(JSON.stringify({ success: false, error: parsed.error }))
+            return
+          }
+          const { data: saveData, unsaved } = parsed.value
+          // The reply names what was left as stored so the editor sees it before leaving
+          const reply = unsaved.length > 0 ? { unsaved } : {}
+          if (Object.keys(saveData).length === 0) {
+            res.writeHead(200)
+            res.end(JSON.stringify({ success: true, savedAt: new Date().toISOString(), ...reply }))
+            return
+          }
+          const result = await api.update({ collection: col.slug, id, data: saveData, locale: requestLocale(req, col), skipBeforeValidate: true, skipValidation: true })
           result.match(
             () => {
               const savedAt = new Date().toISOString()
               res.writeHead(200)
-              res.end(JSON.stringify({ success: true, savedAt }))
+              res.end(JSON.stringify({ success: true, savedAt, ...reply }))
             },
             (err) => {
               res.writeHead(500)

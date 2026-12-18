@@ -36,7 +36,8 @@ describe('page scaffold from collections', () => {
     const html = files[0]!.content
     expect(html).toContain('<!DOCTYPE html>')
     expect(html).toContain('--val-')
-    expect(html).toContain('/api/posts')
+    expect(html).toContain('/js/posts-list.js')
+    expect(getWrittenFiles('public/js/posts-list.js')[0]!.content).toContain('/api/posts')
   })
 
   it('generates detail page for posts collection', async () => {
@@ -45,7 +46,8 @@ describe('page scaffold from collections', () => {
     expect(files).toHaveLength(1)
     const html = files[0]!.content
     expect(html).toContain('<!DOCTYPE html>')
-    expect(html).toContain('/api/posts/')
+    expect(html).toContain('/js/posts-detail.js')
+    expect(getWrittenFiles('public/js/posts-detail.js')[0]!.content).toContain('/api/posts/')
   })
 
   it('list page uses Valence design tokens', async () => {
@@ -64,8 +66,7 @@ describe('page scaffold from collections', () => {
 
   it('list page links to detail pages', async () => {
     await run(['init', 'test-app', '-y'])
-    const files = getWrittenFiles('pages/posts/ui/index.html')
-    const html = files[0]!.content
-    expect(html).toContain('/posts/')
+    const files = getWrittenFiles('public/js/posts-list.js')
+    expect(files[0]!.content).toContain("'/posts/'")
   })
 })

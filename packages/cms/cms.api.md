@@ -165,6 +165,7 @@ export interface CmsError {
 export const CmsErrorCode: Readonly<{
     readonly NOT_FOUND: "NOT_FOUND";
     readonly INVALID_INPUT: "INVALID_INPUT";
+    readonly PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE";
     readonly VALIDATION_FAILED: "VALIDATION_FAILED";
     readonly DUPLICATE_SLUG: "DUPLICATE_SLUG";
     readonly UNAUTHORIZED: "UNAUTHORIZED";
@@ -185,6 +186,7 @@ export interface CmsInstance {
     readonly collections: CollectionRegistry;
     // (undocumented)
     readonly globals: GlobalRegistry;
+    readonly localization?: LocalizationConfig | undefined;
     // (undocumented)
     readonly pluginHooks: readonly PluginHooks[];
     // (undocumented)
@@ -369,14 +371,19 @@ export function createCustomSession(pool: DbPool, tableName: string, userId: str
 // @public (undocumented)
 export function createGlobalRegistry(): GlobalRegistry;
 
-// @public (undocumented)
-export function createLocalApi(pool: DbPool, collections: CollectionRegistry, globals: GlobalRegistry, defaultLocale?: string): LocalApi;
+// @public
+export function createLocalApi(pool: DbPool, collections: CollectionRegistry, globals: GlobalRegistry, defaultLocale?: string, options?: {
+    readonly fallback?: boolean | undefined;
+    readonly locales?: readonly string[] | undefined;
+}): LocalApi;
 
 // @public (undocumented)
 export function createLocalStorage(uploadDir: string): StorageAdapter;
 
-// @public (undocumented)
-export function createQueryBuilder(pool: DbPool, registry: CollectionRegistry, defaultLocale?: string): QueryBuilderFactory;
+// @public
+export function createQueryBuilder(pool: DbPool, registry: CollectionRegistry, defaultLocale?: string, options?: {
+    readonly fallback?: boolean | undefined;
+}): QueryBuilderFactory;
 
 // Warning: (ae-forgotten-export) The symbol "RateLimitConfig" needs to be exported by the entry point index.d.ts
 //
@@ -444,6 +451,9 @@ export interface EmailFieldConfig extends FieldBaseConfig {
 // @public (undocumented)
 export function escapeHtml(str: string): string;
 
+// @public
+export type ExistingTables = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
 // @public (undocumented)
 export const field: {
     text(opts: Omit<TextFieldConfig, "type">): TextFieldConfig;
@@ -486,7 +496,6 @@ export interface FieldBaseConfig {
     readonly access?: FieldAccess | undefined;
     // (undocumented)
     readonly condition?: ((data: Record<string, string>) => boolean) | undefined;
-    // (undocumented)
     readonly defaultValue?: string | number | boolean | null | undefined;
     // (undocumented)
     readonly hidden?: boolean | undefined;
@@ -568,7 +577,7 @@ export function generateAlterTableSql(slug: string, changes: SchemaChanges, hasL
 export function generateCreateTable(collection: CollectionConfig, hasLocalization?: boolean): Result<MigrationOutput, CmsError>;
 
 // @public (undocumented)
-export function generateCreateTableSql(collection: CollectionConfig, hasLocalization?: boolean): string;
+export function generateCreateTableSql(inputCollection: CollectionConfig, hasLocalization?: boolean): string;
 
 export { generateCsrfToken }
 
@@ -587,6 +596,9 @@ export function generateOpenApiSpec(collections: CollectionRegistry): OpenApiSpe
 export function generatePartialSchema(fields: readonly FieldConfig[]): ZodObject;
 
 // @public
+export function generateSchemaSyncSql(collections: readonly CollectionConfig[], existing: ExistingTables, options?: SchemaSyncOptions): Result<SchemaSyncPlan, CmsError>;
+
+// @public
 export function generateToken(length?: number): Result<string, TokenError>;
 
 // @public (undocumented)
@@ -598,8 +610,8 @@ export function getAuthConfig(overrides: Partial<AuthConfig>): AuthConfig;
 // @public (undocumented)
 export function getAuthFields(): readonly FieldConfig[];
 
-// @public (undocumented)
-export function getColumnConstraints(field: FieldConfig): string;
+// @public
+export function getColumnConstraints(field: FieldConfig, jsonb?: boolean): string;
 
 // @public (undocumented)
 export function getColumnType(field: FieldConfig): string;
@@ -659,6 +671,7 @@ export interface HookArgs {
     readonly collection?: string | undefined;
     // (undocumented)
     readonly data: HookData;
+    readonly db?: HookDb | undefined;
     // (undocumented)
     readonly id?: string | undefined;
 }
@@ -666,11 +679,26 @@ export interface HookArgs {
 // @public (undocumented)
 export interface HookData {
     // (undocumented)
-    readonly [key: string]: string | number | boolean | null | readonly string[] | readonly number[] | undefined;
+    readonly [key: string]: HookValue;
+}
+
+// @public
+export interface HookDb {
+    find(collection: string, where: {
+        readonly [field: string]: SqlValue;
+    }): ResultAsync<DocumentRow[], CmsError>;
+    findByID(collection: string, id: string): ResultAsync<DocumentRow | null, CmsError>;
+    lock(collection: string): ResultAsync<void, CmsError>;
+    update(collection: string, id: string, data: HookData): ResultAsync<DocumentRow, CmsError>;
 }
 
 // @public (undocumented)
 export type HookFunction = (args: HookArgs) => HookData | undefined | Promise<HookData | undefined>;
+
+// @public
+export type HookValue = string | number | boolean | null | undefined | readonly HookValue[] | {
+    readonly [key: string]: HookValue;
+};
 
 // @public (undocumented)
 export interface ImageSize {
@@ -699,6 +727,9 @@ export type InferFieldType<F extends FieldConfig> = F extends BlocksFieldConfig 
 
 // @public (undocumented)
 export function injectAuthFields(collection: CollectionConfig): CollectionConfig;
+
+// @public
+export function injectMediaFields(collection: CollectionConfig): CollectionConfig;
 
 // @public (undocumented)
 export function isAuthEnabled(collection: CollectionConfig): boolean;
@@ -776,7 +807,6 @@ export interface LocaleConfig {
 export interface LocalizationConfig {
     // (undocumented)
     readonly defaultLocale: string;
-    // (undocumented)
     readonly fallback?: boolean | undefined;
     // (undocumented)
     readonly locales: readonly LocaleConfig[];
@@ -1005,8 +1035,11 @@ export interface RowFieldConfig extends FieldBaseConfig {
     readonly type: 'row';
 }
 
+// @public
+export function runBeforeValidate(col: CollectionConfig, data: HookData, id?: string): ResultAsync<HookData, CmsError>;
+
 // @public (undocumented)
-export function runFieldHooks(hookName: 'beforeValidate' | 'beforeChange' | 'afterChange' | 'afterRead', fields: readonly FieldConfig[], data: HookData, id?: string, collection?: string): ResultAsync<HookData, CmsError>;
+export function runFieldHooks(hookName: 'beforeValidate' | 'beforeChange' | 'afterChange' | 'afterRead', fields: readonly FieldConfig[], data: HookData, id?: string, collection?: string, db?: HookDb): ResultAsync<HookData, CmsError>;
 
 // @public (undocumented)
 export function runHooks(hooks: readonly HookFunction[], args: HookArgs): ResultAsync<HookData, CmsError>;
@@ -1034,6 +1067,17 @@ export interface SchemaChanges {
     readonly changed: readonly FieldConfig[];
     // (undocumented)
     readonly removed: readonly string[];
+}
+
+// @public (undocumented)
+export interface SchemaSyncOptions {
+    readonly defaultLocale?: string | undefined;
+}
+
+// @public (undocumented)
+export interface SchemaSyncPlan {
+    readonly notes: readonly string[];
+    readonly sql: string;
 }
 
 // @public (undocumented)
@@ -1103,7 +1147,7 @@ export interface SlugFieldConfig extends FieldBaseConfig {
 // @public (undocumented)
 export type SqlValue = string | number | boolean | null | readonly string[] | readonly number[];
 
-// @public (undocumented)
+// @public
 export function startPublishScheduler(pool: DbPool, collections: CollectionRegistry, intervalMs?: number): SchedulerHandle;
 
 // @public (undocumented)

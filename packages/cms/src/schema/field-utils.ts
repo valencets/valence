@@ -21,3 +21,8 @@ export function flattenFields (fields: readonly FieldConfig[]): FieldConfig[] {
   }
   return result
 }
+
+/** True when any field, including the children of row, tabs and collapsible layouts, is localized. */
+export function hasLocalizedFields (fields: readonly FieldConfig[]): boolean {
+  return flattenFields(fields).some(f => f.localized === true)
+}

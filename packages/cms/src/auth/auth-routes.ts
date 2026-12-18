@@ -6,7 +6,7 @@ import type { RestRouteEntry } from '../api/rest-api.js'
 import type { IncomingMessage } from 'node:http'
 import type { DocumentData } from '../db/query-builder.js'
 import { z } from 'zod'
-import { sendApiJson, sendErrorJson, safeReadBody, safeJsonParse } from '../api/http-utils.js'
+import { sendApiJson, sendErrorJson, sendBodyErrorJson, safeReadBody, safeJsonParse } from '../api/http-utils.js'
 import { verifyPassword } from './password.js'
 import { createRateLimiter } from './rate-limit.js'
 import { parseCookie } from './cookie.js'
@@ -62,7 +62,7 @@ export function createAuthRoutes (
   routes.set('/api/users/login', {
     POST: async (req, res) => {
       const bodyResult = await safeReadBody(req)
-      if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+      if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
       const parseResult = await safeJsonParse(bodyResult.value)
       if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
 
@@ -97,7 +97,10 @@ export function createAuthRoutes (
       }
 
       loginLimiter.reset(email)
-      await destroyUserSessions(user.id, pool)
+      // One session per user: if the older ones cannot be ended they stay
+      // valid, so do not hand out a new one as if they had been.
+      const revoked = await destroyUserSessions(user.id, pool)
+      if (revoked.isErr()) { sendErrorJson(res, 'Login failed', 500); return }
       const sessionResult = await createSession(user.id, pool)
       if (sessionResult.isErr()) { sendErrorJson(res, 'Login failed', 500); return }
 
@@ -123,7 +126,10 @@ export function createAuthRoutes (
       const cookieHeader = req.headers.cookie ?? ''
       const sessionId = parseCookie(cookieHeader, 'cms_session')
       if (sessionId) {
-        await destroySession(sessionId, pool)
+        // If the row is not soft-deleted the session id still works, so say so
+        // and keep the cookie: the client can retry instead of believing it.
+        const destroyed = await destroySession(sessionId, pool)
+        if (destroyed.isErr()) { sendErrorJson(res, 'Logout failed: the session is still active, try again', 500); return }
       }
       const secure = isEncrypted(req)
       res.writeHead(200, {

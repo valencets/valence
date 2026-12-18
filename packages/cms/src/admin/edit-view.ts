@@ -5,16 +5,32 @@ import { CSP_NONCE_PLACEHOLDER } from '@valencets/core/server'
 import { renderFieldInput } from './field-renderers.js'
 import type { RelationContext } from './field-renderers.js'
 import { escapeHtml } from './escape.js'
+import { toFormValue } from './form-body.js'
+import { toPublishAtInputValue } from '../api/publish-at.js'
+import { flattenFields, hasLocalizedFields } from '../schema/field-utils.js'
+import { defaultFormValues } from '../schema/field-defaults.js'
+
+// JSONB columns (array, blocks, multiselect, group, json) come back as arrays and objects.
+type DocValue = string | number | boolean | Date | null | undefined | readonly unknown[] | { readonly [key: string]: unknown }
 
 interface DocRow {
   readonly id?: string | undefined
-  readonly [key: string]: string | number | boolean | Date | null | undefined
+  readonly [key: string]: DocValue
 }
 
-function renderStatusBadge (status: string | null): string {
+function renderStatusBadge (status: string | null, publishAt: string): string {
   if (status === null) return ''
-  const label = status === 'published' ? 'Published' : 'Draft'
+  const scheduled = status !== 'published' && publishAt !== ''
+    ? ` · Scheduled for ${escapeHtml(publishAt.replace('T', ' '))} UTC`
+    : ''
+  const label = status === 'published' ? 'Published' : `Draft${scheduled}`
   return `<span class="status-badge status-${escapeHtml(status)}">${label}</span>`
+}
+
+// datetime-local has no zone, so the label says UTC and the server reads it as
+// UTC: the same time for every editor, whatever their browser's zone.
+function renderPublishAtInput (value: string): string {
+  return `<label class="form-field publish-at-field"><span>Publish at (UTC)</span><input class="form-input" type="datetime-local" name="publish_at" value="${escapeHtml(value)}"><small>Save Draft with a time and the draft is published then. Clear it to publish by hand.</small></label>`
 }
 
 function renderActionButtons (isVersioned: boolean, isNew: boolean): string {
@@ -98,25 +114,25 @@ function resolveFieldValue (raw: string | number | boolean | Date | null | undef
   if (localized && localeConfig && raw !== null && raw !== undefined) {
     const parsed = typeof raw === 'string' ? safeParseJson(raw) : raw
     if (parsed !== null && typeof parsed === 'object' && !(parsed instanceof Date)) {
-      return String((parsed as Record<string, string>)[localeConfig.currentLocale] ?? '')
+      // toFormValue, not String: a group or array value is an object, which String() made "[object Object]"
+      return toFormValue((parsed as { readonly [key: string]: unknown })[localeConfig.currentLocale])
     }
     return String(raw ?? '')
   }
-  return raw instanceof Date
-    ? raw.toISOString().slice(0, 10)
-    : String(raw ?? '')
+  return raw instanceof Date ? toFormValue(raw) : String(raw ?? '')
 }
 
 /** Renders the inner HTML of the form-fields container for a given set of form values.
  * Used both for initial page render and for the htmx partial re-render endpoint. */
-export function renderFormFieldsFragment (col: CollectionConfig, formData: Record<string, string> | null, relationContext?: RelationContext, localeConfig?: EditViewLocaleConfig): string {
+export function renderFormFieldsFragment (col: CollectionConfig, formData: Record<string, string> | null, relationContext?: RelationContext, initial?: Record<string, string>): string {
   const hasConditions = col.fields.some(f => f.condition !== undefined)
+  // A new form (formData null) shows every field and starts each on its default
+  const values = formData ?? initial
   return col.fields.filter(f =>
     formData === null || f.condition === undefined || f.condition(formData)
   ).map(f => {
-    const raw = formData ? formData[f.name] : undefined
-    const value = resolveFieldValue(raw, f.localized, localeConfig)
-    const inputHtml = renderFieldInput(f, value, relationContext, undefined, formData ?? undefined)
+    const value = values?.[f.name] ?? ''
+    const inputHtml = renderFieldInput(f, value, relationContext, undefined, values)
     return hasConditions ? `<div class="condition-trigger">${inputHtml}</div>` : inputHtml
   }).join('\n')
 }
@@ -176,18 +192,16 @@ function renderTitleInput (f: FieldConfig, value: string): string {
 function renderGhostLayout (
   fields: GhostLayoutFields,
   formData: Record<string, string> | null,
-  relationContext: RelationContext | undefined,
-  localeConfig: EditViewLocaleConfig | undefined
+  relationContext: RelationContext | undefined
 ): string {
   const titleValue = formData && fields.titleField ? (formData[fields.titleField.name] ?? '') : ''
   const titleHtml = fields.titleField ? renderTitleInput(fields.titleField, titleValue) : ''
 
-  const richtextValue = formData ? (formData[fields.richtextField.name] ?? '') : ''
+  const richtextValue = formData?.[fields.richtextField.name] ?? ''
   const richtextHtml = renderFieldInput(fields.richtextField, richtextValue, relationContext, undefined, formData ?? undefined)
 
   const sidebarHtml = fields.sidebarFields.map(f => {
-    const raw = formData ? formData[f.name] : undefined
-    const value = resolveFieldValue(raw, f.localized, localeConfig)
+    const value = formData?.[f.name] ?? ''
     return renderFieldInput(f, value, relationContext, undefined, formData ?? undefined)
   }).join('\n')
 
@@ -202,6 +216,20 @@ function renderGhostLayout (
 </div>`
 }
 
+interface ScheduleParts {
+  readonly statusBadge: string
+  readonly publishAtInput: string
+}
+
+function renderScheduleParts (isVersioned: boolean, doc: DocRow | null, status: string | null): ScheduleParts {
+  const publishAtValue = isVersioned && doc ? toPublishAtInputValue(doc.publish_at) : ''
+  return {
+    statusBadge: renderStatusBadge(status, publishAtValue),
+    // A published document has nothing to schedule; unpublish it first.
+    publishAtInput: isVersioned && status !== 'published' ? renderPublishAtInput(publishAtValue) : ''
+  }
+}
+
 // --- Shared build helpers ---
 
 interface EditViewParts {
@@ -209,27 +237,46 @@ interface EditViewParts {
   readonly formData: Record<string, string> | null
 }
 
+interface LocaleParts {
+  readonly localeTabs: string
+  /** `?locale=xx` for the form and autosave: saves go to the locale on screen, not the default. */
+  readonly localeQuery: string
+}
+
+function buildLocaleParts (col: CollectionConfig, doc: DocRow | null, localeConfig: EditViewLocaleConfig | undefined): LocaleParts {
+  if (localeConfig === undefined || !hasLocalizedFields(col.fields)) return { localeTabs: '', localeQuery: '' }
+  return {
+    localeTabs: renderLocaleTabs(col, doc, localeConfig),
+    localeQuery: `?locale=${escapeHtml(encodeURIComponent(localeConfig.currentLocale))}`
+  }
+}
+
+function renderFieldContainer (col: CollectionConfig, formData: Record<string, string> | null, relationContext: RelationContext | undefined, hasConditionalFields: boolean): string {
+  // A new form starts on the field defaults; the ghost layout applies no conditions, so they can stand in for its data
+  const initial = formData === null ? defaultFormValues(col.fields) : undefined
+  const ghostLayout = detectGhostLayout(col)
+  if (ghostLayout) return renderGhostLayout(ghostLayout, formData ?? initial ?? null, relationContext)
+  const fieldInputs = renderFormFieldsFragment(col, formData, relationContext, initial)
+  return hasConditionalFields
+    ? `<div class="form-fields">\n    ${fieldInputs}\n    </div>`
+    : fieldInputs
+}
+
 function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToken: string, relationContext: RelationContext | undefined, nonce: string | undefined, localeConfig: EditViewLocaleConfig | undefined): EditViewParts {
   const isNew = doc === null
   const slug = escapeHtml(col.slug)
   const id = !isNew ? escapeHtml(String(doc.id ?? '')) : ''
-  const action = isNew ? `/admin/${slug}/new` : `/admin/${slug}/${id}/edit`
   const hasConditionalFields = col.fields.some(f => f.condition !== undefined)
-  const hasLocalizedFields = col.fields.some(f => f.localized)
-  const localeTabs = localeConfig && hasLocalizedFields ? renderLocaleTabs(col, doc, localeConfig) : ''
+  const { localeTabs, localeQuery } = buildLocaleParts(col, doc, localeConfig)
+  const action = isNew ? `/admin/${slug}/new${localeQuery}` : `/admin/${slug}/${id}/edit${localeQuery}`
+  // Layout fields (row, tabs, collapsible) have no column; their children do.
+  // A localized value is resolved to the locale on screen here, once, so the children of a
+  // layout get it too: the layout renderers read their children straight from formData.
   const formData: Record<string, string> | null = doc
-    ? Object.fromEntries(col.fields.map(f => [f.name, String(doc[f.name] ?? '')]))
+    ? Object.fromEntries(flattenFields(col.fields).map(f => [f.name, resolveFieldValue(toFormValue(doc[f.name]), f.localized, localeConfig)]))
     : null
 
-  const ghostLayout = detectGhostLayout(col)
-  const fieldContainer = ghostLayout
-    ? renderGhostLayout(ghostLayout, formData, relationContext, localeConfig)
-    : (() => {
-        const fieldInputs = renderFormFieldsFragment(col, formData, relationContext, localeConfig)
-        return hasConditionalFields
-          ? `<div class="form-fields">\n    ${fieldInputs}\n    </div>`
-          : fieldInputs
-      })()
+  const fieldContainer = renderFieldContainer(col, formData, relationContext, hasConditionalFields)
 
   const csrfField = csrfToken ? `<input type="hidden" name="_csrf" value="${escapeHtml(csrfToken)}">` : ''
   const isVersioned = col.versions?.drafts === true
@@ -237,10 +284,12 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
   const historyLink = !isNew && doc ? `<a href="/admin/${slug}/${id}/history" class="action-link">View history</a>` : ''
   const deleteSection = !isNew && doc ? renderDangerZone(col, doc, csrfField, nonce, isVersioned, status) : ''
   const htmxAttrs = buildHtmxFormAttrs(hasConditionalFields, slug, id, isNew)
-  const statusBadge = renderStatusBadge(status)
+  const { statusBadge, publishAtInput } = renderScheduleParts(isVersioned, doc, status)
   const actionButtons = renderActionButtons(isVersioned, isNew)
-  const autosaveIndicator = isVersioned
-    ? `<val-autosave endpoint="/admin/${slug}/${id}/autosave" csrf-token="${escapeHtml(csrfToken)}"></val-autosave>`
+  // A draft and its published document share one row, so autosaving a
+  // published document would publish every keystroke. Save or Publish only.
+  const autosaveIndicator = isVersioned && status !== 'published'
+    ? `<val-autosave endpoint="/admin/${slug}/${id}/autosave${localeQuery}" csrf-token="${escapeHtml(csrfToken)}"></val-autosave>`
     : ''
   const historySection = historyLink ? `<div class="edit-meta">${historyLink}</div>` : ''
   const formSection = `${statusBadge}
@@ -248,6 +297,7 @@ function buildEditViewParts (col: CollectionConfig, doc: DocRow | null, csrfToke
       ${csrfField}
       ${autosaveIndicator}
       ${fieldContainer}
+      ${publishAtInput}
       ${actionButtons}
     </form>${historySection}${deleteSection}`
   return { formSection, formData }

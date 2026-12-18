@@ -1,9 +1,9 @@
 import { writeFile, mkdir } from 'node:fs/promises'
-import { join, dirname, resolve, sep } from 'node:path'
+import { join, dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
-import { execSync, execFileSync } from 'node:child_process'
+import { execSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ResultAsync, fromThrowable } from '@valencets/resultkit'
@@ -14,7 +14,7 @@ import type { RestRouteEntry } from '@valencets/cms'
 import { readLearnProgress, writeLearnProgress, createInitialProgress } from './learn/index.js'
 import { log } from './cli-utils.js'
 import { generateConfigTemplate, generateSecret } from './config-template.js'
-import { parseInitFlags, askWithDefault, confirmWithDefault, createDbInvocations, migrationTargets, initSummary, createPromptQueue, scaffoldDependencies } from './init-steps.js'
+import { parseInitFlags, askWithDefault, confirmWithDefault, migrationTargets, initSummary, createPromptQueue, scaffoldDependencies, detectInvokingPackageManager, runScriptCommand } from './init-steps.js'
 import { landingPage } from './landing-page.js'
 import { loadEnvConfig, loadUserConfig, registerTsxLoader } from './config-loader.js'
 import type { RouteHandler } from './define-config.js'
@@ -26,13 +26,19 @@ import { regenerateFromConfig, ensureGeneratedModules } from './codegen/regenera
 import { startConfigWatcher } from './learn/watcher.js'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { scaffoldFsd } from './scaffold/fsd-scaffold.js'
-import { toDevDbConfig, ensureDevDatabase } from './dev-database.js'
+import { collectAdminAnswers, createMutableOutput, insertAdminUser } from './user-create.js'
+import { toDevDbConfig, ensureDevDatabase, ensureDatabase, EnsureDatabaseStatus } from './dev-database.js'
+import { createLateStoreReader } from './late-store-reader.js'
+import { startScheduledPublish } from './publish-scheduler.js'
+import { rejectDeclaredOversize } from './declared-body-limit.js'
+import { generateMigration } from './migrate-generate.js'
 
 const COMMANDS = {
   init: 'Create a new Valence project',
   dev: 'Start the development server',
   start: 'Start the production server',
   migrate: 'Run pending database migrations',
+  'migrate:generate': 'Write a migration for changes in valence.config.ts',
   build: 'Build the project for production',
   'user:create': 'Create an admin user',
   learn: 'Manage learn mode tutorial',
@@ -46,6 +52,7 @@ const commandMap: Record<Command, (args: ReadonlyArray<string>) => Promise<void>
   dev: runDev,
   start: runStart,
   migrate: runMigrate,
+  'migrate:generate': runMigrateGenerate,
   build: runBuild,
   'user:create': runUserCreate,
   learn: runLearn,
@@ -56,6 +63,62 @@ export function normalizeRequestPathname (pathname: string): string {
   return stripTrailingSlash(pathname) ?? pathname
 }
 
+// Shown by `valence <command> --help`. Help must never run the command:
+// `init --help` used to scaffold a project in the current folder.
+const COMMAND_HELP: Record<Command, string> = {
+  init: `  Usage: valence init [name] [options]
+
+  Creates a project folder, installs dependencies, creates the database
+  and its _dev sibling, runs migrations and inserts a welcome post.
+
+  Options:
+    --yes, -y       Accept every default, ask nothing
+    --learn         Add the interactive tutorial (served at /_learn)
+    --no-install    Skip installing dependencies
+    --no-db         Skip creating the databases
+    --no-migrate    Skip migrations
+    --no-seed       Skip the welcome post
+    --no-git        Skip git init`,
+  dev: `  Usage: valence dev
+
+  Starts the development server on PORT (from .env) against the
+  <DB_NAME>_dev database (or DB_NAME_DEV), creating it if missing.`,
+  start: `  Usage: valence start
+
+  Starts the production server against DB_NAME (NODE_ENV defaults to
+  production). Run "NODE_ENV=production valence migrate" first.`,
+  migrate: `  Usage: valence migrate
+
+  Applies pending migrations from migrations/. Targets <DB_NAME>_dev
+  (or DB_NAME_DEV) unless NODE_ENV=production, then DB_NAME.`,
+  'migrate:generate': `  Usage: valence migrate:generate [name]
+
+  Compares valence.config.ts with the database and writes the migration
+  that closes the gap to migrations/NNN-<name>.sql (name defaults to
+  "schema"): new tables, new columns, and with localization, localized
+  fields turned into JSONB. It never drops a column. Run "valence migrate"
+  first; review the file, then run "valence migrate" again to apply it.
+  Targets the same database as valence migrate.`,
+  build: `  Usage: valence build
+
+  Type-checks the project with tsc.`,
+  'user:create': `  Usage: valence user:create
+
+  Creates an admin user. Asks for email, password and name; answers can
+  also be piped in, one per line. Targets <DB_NAME>_dev (or DB_NAME_DEV)
+  unless NODE_ENV=production, then DB_NAME.`,
+  learn: `  Usage: valence learn [--status | --off | --reset]
+
+  Shows or changes learn-mode tutorial progress.`,
+  'telemetry:aggregate': `  Usage: valence telemetry:aggregate
+
+  Rolls up today's analytics events into the dashboard summaries.`
+}
+
+function wantsHelp (args: ReadonlyArray<string>): boolean {
+  return args.includes('--help') || args.includes('-h')
+}
+
 export async function run (argv: ReadonlyArray<string>): Promise<void> {
   const command = argv[0] as Command | undefined
 
@@ -64,24 +127,26 @@ export async function run (argv: ReadonlyArray<string>): Promise<void> {
     return
   }
 
-  await commandMap[command](argv.slice(1))
+  const args = argv.slice(1)
+  if (wantsHelp(args)) {
+    console.log(`\n${COMMAND_HELP[command]}\n`)
+    return
+  }
+
+  await commandMap[command](args)
 }
 
 function printUsage (): void {
   console.log('\n  Usage: valence <command>\n')
   console.log('  Commands:')
   for (const [name, desc] of Object.entries(COMMANDS)) {
-    console.log(`    ${name.padEnd(14)} ${desc}`)
+    console.log(`    ${name.padEnd(20)} ${desc}`)
   }
+  console.log('\n  Run "valence <command> --help" for a command\'s options.')
   console.log()
 }
 
 // -- Prompt helpers --
-
-async function ask (rl: ReturnType<typeof createInterface>, question: string, fallback: string): Promise<string> {
-  const answer = await rl.question(`  ${question} (${fallback}): `)
-  return answer.trim() || fallback
-}
 
 const safeExecSync = fromThrowable(
   (cmd: string, cwd: string, env?: Readonly<{ [key: string]: string }>) => {
@@ -90,20 +155,13 @@ const safeExecSync = fromThrowable(
   () => null
 )
 
-function exec (cmd: string, cwd: string, env?: Readonly<{ [key: string]: string }>): boolean {
-  return safeExecSync(cmd, cwd, env).isOk()
-}
-
-// No shell: user-supplied answers reach the binary as argv entries.
-const safeExecFileSync = fromThrowable(
-  (file: string, args: readonly string[], cwd: string, env: Readonly<{ [key: string]: string }>) => {
-    execFileSync(file, [...args], { cwd, stdio: 'pipe', env: { ...process.env, ...env } })
-  },
+const safeExecSyncInherit = fromThrowable(
+  (cmd: string, cwd: string) => { execSync(cmd, { cwd, stdio: 'inherit' }) },
   () => null
 )
 
-function execFile (file: string, args: readonly string[], cwd: string, env: Readonly<{ [key: string]: string }>): boolean {
-  return safeExecFileSync(file, args, cwd, env).isOk()
+function exec (cmd: string, cwd: string, env?: Readonly<{ [key: string]: string }>): boolean {
+  return safeExecSync(cmd, cwd, env).isOk()
 }
 
 // -- init --
@@ -146,6 +204,7 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
   if (rlRaw) rlRaw.close()
 
   const dbAnswers = { dbName, dbHost, dbPort, dbUser, dbPassword }
+  const pm = detectInvokingPackageManager(process.env.npm_config_user_agent)
   const failures: string[] = []
 
   const dir = join(process.cwd(), projectName)
@@ -166,7 +225,7 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
   }
 
   const cliDir = dirname(fileURLToPath(import.meta.url))
-  const cliPkg = JSON.parse(readFileSync(join(cliDir, '..', 'package.json'), 'utf-8')) as { version: string, dependencies?: { [name: string]: string } }
+  const cliPkg = JSON.parse(readFileSync(join(cliDir, '..', 'package.json'), 'utf-8')) as { version: string, dependencies?: { [name: string]: string }, devDependencies?: { [name: string]: string } }
 
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: projectName,
@@ -177,13 +236,15 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
       build: 'valence build',
       migrate: 'valence migrate',
       'user:create': 'valence user:create',
-      start: 'node dist/server.js'
+      start: 'valence start'
     },
     dependencies: {
       ...scaffoldDependencies(cliPkg.version, cliPkg.dependencies ?? {}),
       ...extraDeps
     },
     devDependencies: {
+      // valence.config.ts reads process.env; without Node types tsc fails.
+      '@types/node': cliPkg.devDependencies?.['@types/node'] ?? '^25.4.0',
       typescript: '^5.9.3'
     }
   }, null, 2) + '\n')
@@ -204,7 +265,10 @@ async function runInit (args: ReadonlyArray<string>): Promise<void> {
       outDir: 'dist',
       rootDir: '.',
       declaration: true,
-      sourceMap: true
+      sourceMap: true,
+      types: ['node'],
+      // Type errors inside dependencies' .d.ts files are not the user's to fix.
+      skipLibCheck: true
     },
     include: ['*.ts', 'collections/**/*.ts']
   }, null, 2) + '\n')
@@ -239,11 +303,16 @@ Built with [Valence](https://valence.build).
 ## Development
 
 \`\`\`bash
-pnpm dev
+${runScriptCommand(pm, 'user:create')}   # once: the admin user you sign in with
+${runScriptCommand(pm, 'dev')}
 \`\`\`
 
 Site: http://localhost:${serverPort}
 Admin: http://localhost:${serverPort}/admin
+
+\`valence dev\`, \`valence migrate\` and \`valence user:create\` use the \`${dbName}_dev\` database
+(override with \`DB_NAME_DEV\` in \`.env\`). With \`NODE_ENV=production\` they use \`${dbName}\`,
+which is what \`${runScriptCommand(pm, 'start')}\` serves.
 `)
 
   await writeFile(join(dir, 'migrations', '001-init.sql'), `CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -275,6 +344,32 @@ CREATE TABLE IF NOT EXISTS "users" (
   "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   "deleted_at" TIMESTAMPTZ
 );
+
+-- Full-text search behind ?search= on /api/posts and /api/users: the same
+-- column, index and trigger valence migrate:generate writes for new collections.
+ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "search_vector" TSVECTOR;
+CREATE INDEX IF NOT EXISTS "posts_search_idx" ON "posts" USING GIN (search_vector);
+CREATE OR REPLACE FUNCTION posts_search_update() RETURNS trigger AS $$
+BEGIN
+  NEW.search_vector := to_tsvector('english', COALESCE(NEW."title", '')) || to_tsvector('english', COALESCE(NEW."slug", '')) || to_tsvector('english', COALESCE(NEW."body", ''));
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS "posts_search_update" ON "posts";
+CREATE TRIGGER "posts_search_update" BEFORE INSERT OR UPDATE ON "posts"
+  FOR EACH ROW EXECUTE FUNCTION posts_search_update();
+
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "search_vector" TSVECTOR;
+CREATE INDEX IF NOT EXISTS "users_search_idx" ON "users" USING GIN (search_vector);
+CREATE OR REPLACE FUNCTION users_search_update() RETURNS trigger AS $$
+BEGIN
+  NEW.search_vector := to_tsvector('english', COALESCE(NEW."name", '')) || to_tsvector('english', COALESCE(NEW."email", ''));
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS "users_search_update" ON "users";
+CREATE TRIGGER "users_search_update" BEFORE INSERT OR UPDATE ON "users"
+  FOR EACH ROW EXECUTE FUNCTION users_search_update();
 
 
 CREATE TABLE IF NOT EXISTS "cms_sessions" (
@@ -430,8 +525,7 @@ CREATE TABLE IF NOT EXISTS "store_states" (
   }
 
   if (installDeps) {
-    log('Installing dependencies...')
-    const pm = detectPackageManager()
+    log(`Installing dependencies with ${pm}...`)
     if (!exec(`${pm} install`, dir)) {
       log('Warning: dependency install failed. Run it manually.')
       failures.push(`dependency install failed — run \`${pm} install\` in ${projectName}/`)
@@ -443,52 +537,31 @@ CREATE TABLE IF NOT EXISTS "store_states" (
   if (createDb) {
     // Both databases up front: valence dev works on the _dev sibling,
     // valence start on the base — neither first run should trip.
-    for (const invocation of createDbInvocations(dbAnswers)) {
-      log(`Creating database: ${invocation.args[invocation.args.length - 1] ?? ''}...`)
-      if (execFile(invocation.file, invocation.args, dir, invocation.env)) {
-        log('Database created.')
+    for (const target of migrationTargets(dbAnswers)) {
+      log(`Creating database "${target.database}"...`)
+      const outcome = await ensureDatabase(target, { createPool, closePool })
+      if (outcome.status === EnsureDatabaseStatus.FAILED) {
+        log(`Warning: could not create "${target.database}": ${outcome.message}`)
+        failures.push(`could not create database ${target.database} (${outcome.message}) — check DB_* in .env and that Postgres is running`)
       } else {
-        log('Warning: could not create it — it may already exist, or the connection details are wrong.')
+        log(outcome.status === EnsureDatabaseStatus.CREATED ? 'Database created.' : 'Database already exists.')
       }
     }
   }
 
   if (doMigrate) {
-    let baseMigrated = false
     for (const target of migrationTargets(dbAnswers)) {
       log(`Running migrations on "${target.database}"...`)
       const migrated = await runMigrationsForProject(dir, target)
-      if (migrated) {
-        log('Migrations applied.')
-        if (target.database === dbName) baseMigrated = true
-      } else {
+      if (!migrated) {
         log('Warning: migrations failed. Run "valence migrate" after fixing your database connection.')
         failures.push(`migrations failed on ${target.database} — run \`valence migrate\` after fixing the connection`)
+        continue
       }
-    }
-    if (baseMigrated) {
-      if (doSeed) {
-        log('Seeding initial data...')
-        const seedPool = createPool({
-          host: dbHost,
-          port: Number(dbPort),
-          database: dbName,
-          username: dbUser,
-          password: dbPassword,
-          max: 5,
-          idle_timeout: 10,
-          connect_timeout: 10
-        })
-        const seedResult = await ResultAsync.fromPromise(
-          (async () => { await seedDatabase(seedPool); await closePool(seedPool) })(),
-          () => null
-        )
-        if (seedResult.isOk()) {
-          log('Seed data inserted.')
-        } else {
-          log('Warning: seed data insertion failed. The database may already have data.')
-        }
-      }
+      log('Migrations applied.')
+      // Seed every database that migrated: valence dev reads the _dev one,
+      // so seeding only the base left the welcome post invisible in dev.
+      if (doSeed) await seedTarget(target)
     }
   }
 
@@ -500,10 +573,21 @@ CREATE TABLE IF NOT EXISTS "store_states" (
     }
   }
 
-  console.log(initSummary(projectName, serverPort, failures, learnMode))
+  console.log(initSummary(projectName, serverPort, failures, learnMode, pm))
 }
 
 // -- dev --
+
+// During a database outage the publish scheduler's last query waits out the connect timeout,
+// and ending the pool waits for it. Shutdown exits after this long either way.
+const POOL_CLOSE_WAIT_MS = 2_000
+
+async function closePoolOnShutdown (pool: DbPool): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<void>((resolve) => { timer = setTimeout(resolve, POOL_CLOSE_WAIT_MS) })
+  await Promise.race([closePool(pool), waited])
+  clearTimeout(timer)
+}
 
 async function runDev (): Promise<void> {
   await registerTsxLoader()
@@ -544,7 +628,8 @@ async function runDev (): Promise<void> {
     collections: userConfig,
     telemetryPool: telemetryEnabled ? pool : undefined,
     telemetrySiteId: loadedConfig.telemetry?.siteId,
-    requireAuth: loadedConfig.admin?.requireAuth
+    requireAuth: loadedConfig.admin?.requireAuth,
+    localization: loadedConfig.localization
   })
 
   if (cmsResult.isErr()) {
@@ -649,17 +734,7 @@ async function runDev (): Promise<void> {
     }
 
     // Body-limit check for requests with Content-Length header
-    if (method === 'POST' || method === 'PATCH') {
-      const contentLength = req.headers['content-length']
-      if (contentLength !== undefined) {
-        const length = parseInt(contentLength, 10)
-        if (!Number.isNaN(length) && length > 10_485_760) {
-          res.writeHead(413, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: 'Request entity too large' }))
-          return
-        }
-      }
-    }
+    if (rejectDeclaredOversize(req, res)) return
 
     // Learn mode routes (before everything else)
     if (learnActive && learnSignals && currentLearnProgress) {
@@ -798,8 +873,9 @@ async function runDev (): Promise<void> {
 
   // Allow the consuming app to attach WebSocket upgrade handlers or custom routes
   // before the server begins accepting connections.
+  const lateStoreReader = createLateStoreReader()
   if (loadedConfig.onServer) {
-    await loadedConfig.onServer({ server, pool, cms, registerRoute })
+    await loadedConfig.onServer({ server, pool, cms, registerRoute, readStoreState: lateStoreReader.read })
   }
 
   // Generated modules must exist before the first bundle build — a fresh
@@ -812,13 +888,16 @@ async function runDev (): Promise<void> {
   // Register store routes (no-op if no stores defined)
   const { maybeRegisterStores } = await import('./store-wiring.js')
   const storeHydrator = maybeRegisterStores(loadedConfig.stores, registerRoute, log, pool, devCmsSecret, clientBundleUrl)
+  lateStoreReader.attach(storeHydrator)
 
   // Schema-driven generated route map (custom routes take priority)
   const generatedRoutes = generateCollectionRoutes(userConfig, loadedConfig.routes)
   const generatedRouteMap = buildGeneratedRouteMap(generatedRoutes, projectDir, storeHydrator)
 
   // User-defined routes with loaders/actions
-  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator)
+  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator, { maxBodyBytes: loadedConfig.server.maxBodyBytes })
+
+  const publishScheduler = startScheduledPublish(pool, cms.collections, loadedConfig.scheduledPublish, log)
 
   server.listen(port, async () => {
     // Fire plugin onReady hooks
@@ -839,8 +918,10 @@ async function runDev (): Promise<void> {
   process.on('SIGINT', async () => {
     log('Shutting down...')
     if (configWatcher) configWatcher.close()
+    // Before the pool closes: a tick on a closed pool logs a failed publish.
+    publishScheduler?.stop()
     server.close()
-    await closePool(pool)
+    await closePoolOnShutdown(pool)
     process.exit(0)
   })
 }
@@ -870,6 +951,9 @@ async function setupClientBundle (
 }
 
 export async function runStart (): Promise<void> {
+  // `valence start` is the production server: without this it quietly
+  // served <DB_NAME>_dev, because loadEnvConfig keys off NODE_ENV.
+  process.env.NODE_ENV ??= 'production'
   await registerTsxLoader()
   const config = loadEnvConfig()
   if (!config) {
@@ -919,7 +1003,8 @@ export async function runStart (): Promise<void> {
     collections: userConfig,
     telemetryPool: telemetryEnabled ? pool : undefined,
     telemetrySiteId: loadedConfig.telemetry?.siteId,
-    requireAuth: loadedConfig.admin?.requireAuth
+    requireAuth: loadedConfig.admin?.requireAuth,
+    localization: loadedConfig.localization
   })
 
   if (cmsResult.isErr()) {
@@ -954,17 +1039,7 @@ export async function runStart (): Promise<void> {
     }
 
     // Body-limit check for requests with Content-Length header
-    if (method === 'POST' || method === 'PATCH') {
-      const contentLength = req.headers['content-length']
-      if (contentLength !== undefined) {
-        const length = parseInt(contentLength, 10)
-        if (!Number.isNaN(length) && length > 10_485_760) {
-          res.writeHead(413, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: 'Request entity too large' }))
-          return
-        }
-      }
-    }
+    if (rejectDeclaredOversize(req, res)) return
 
     // Try custom registered routes (from onServer registerRoute calls)
     const customMatch = resolveCustomRoute(customRoutes, method, pathname)
@@ -1055,8 +1130,9 @@ export async function runStart (): Promise<void> {
   }
 
   // Allow the consuming app to attach WebSocket upgrade handlers or custom routes
+  const lateStoreReader = createLateStoreReader()
   if (loadedConfig.onServer) {
-    await loadedConfig.onServer({ server, pool, cms, registerRoute })
+    await loadedConfig.onServer({ server, pool, cms, registerRoute, readStoreState: lateStoreReader.read })
   }
 
   // Generated modules must exist before the production bundle builds
@@ -1068,13 +1144,16 @@ export async function runStart (): Promise<void> {
   // Register store routes (no-op if no stores defined)
   const { maybeRegisterStores: maybeRegisterStoresProd } = await import('./store-wiring.js')
   const storeHydrator = maybeRegisterStoresProd(loadedConfig.stores, registerRoute, undefined, pool, cmsSecret, clientBundleUrl)
+  lateStoreReader.attach(storeHydrator)
 
   // Schema-driven generated route map (custom routes take priority)
   const generatedRoutes = generateCollectionRoutes(userConfig, loadedConfig.routes)
   const generatedRouteMap = buildGeneratedRouteMap(generatedRoutes, projectDir, storeHydrator)
 
   // User-defined routes with loaders/actions
-  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator)
+  const userRouteMap = buildUserRouteMap(loadedConfig.routes, projectDir, pool, cms, storeHydrator, { maxBodyBytes: loadedConfig.server.maxBodyBytes })
+
+  const publishScheduler = startScheduledPublish(pool, cms.collections, loadedConfig.scheduledPublish, log)
 
   server.listen(port, async () => {
     // Fire plugin onReady hooks
@@ -1094,8 +1173,11 @@ export async function runStart (): Promise<void> {
 
   const shutdown = async () => {
     log('Shutting down...')
+    // Stopped first: open keep-alive connections can hold server.close for
+    // seconds, and no new publish should start once shutdown has begun.
+    publishScheduler?.stop()
     server.close(async () => {
-      await closePool(pool)
+      await closePoolOnShutdown(pool)
       process.exit(0)
     })
   }
@@ -1113,7 +1195,8 @@ async function runMigrate (): Promise<void> {
     process.exit(1)
   }
 
-  log('Connecting to database...')
+  // Dev and production use different databases; say which one this is.
+  log(`Migrating database "${config.database}" on ${config.host}:${config.port}${process.env.NODE_ENV === 'production' ? '' : ' (dev; set NODE_ENV=production for the production database)'}...`)
   const result = await runMigrationsForProject(process.cwd(), config)
   if (result) {
     log('Migrations complete.')
@@ -1123,45 +1206,75 @@ async function runMigrate (): Promise<void> {
   }
 }
 
+// -- migrate:generate --
+
+async function runMigrateGenerate (args: ReadonlyArray<string>): Promise<void> {
+  const config = loadEnvConfig()
+  if (!config) {
+    console.error('  Error: missing .env or database configuration. Run from your project root.')
+    process.exit(1)
+  }
+  const loadedConfig = await loadUserConfig()
+  if (!loadedConfig) {
+    console.error('  Error: could not load valence.config.ts. Make sure it exists and exports defineConfig().')
+    process.exit(1)
+  }
+
+  log(`Comparing valence.config.ts with database "${config.database}"...`)
+  const result = await generateMigration({
+    projectDir: process.cwd(),
+    db: config,
+    collections: loadedConfig.collections,
+    localization: loadedConfig.localization,
+    name: args.find(a => !a.startsWith('-')) ?? 'schema'
+  })
+  if (result.isErr()) {
+    console.error(`  Error: ${result.error.message}`)
+    process.exit(1)
+  }
+  for (const note of result.value.notes) log(`Note: ${note}`)
+  if (result.value.file === undefined) {
+    log('The database matches valence.config.ts; no migration written.')
+    return
+  }
+  log(`Wrote ${relative(process.cwd(), result.value.file)}. Review it, then run "valence migrate".`)
+}
+
 // -- user:create --
 
 async function runUserCreate (): Promise<void> {
   const config = loadEnvConfig()
   if (!config) {
-    console.error('  Error: missing .env or database configuration.')
+    console.error('  Error: missing .env or database configuration. Run from your project root.')
     process.exit(1)
   }
 
-  const rl = createInterface({ input: stdin, output: stdout })
-  const email = await ask(rl, 'Email', 'admin@localhost')
-  const password = await ask(rl, 'Password', '')
-  const name = await ask(rl, 'Name', 'Admin')
-  if (rl) rl.close()
+  log(`Creating an admin user in database "${config.database}".`)
+  const output = createMutableOutput(stdout)
+  const rl = createInterface({ input: stdin, output: output.stream, terminal: stdin.isTTY === true })
+  const answers = await collectAdminAnswers(rl, (prompt) => { stdout.write(prompt) }, output.setMuted)
+  rl.close()
 
-  if (!password) {
+  if (!answers.password) {
     console.error('  Error: password is required.')
     process.exit(1)
   }
 
-  const pool = createPool(config)
-
   const { hashPassword } = await import('@valencets/cms')
-  const hashResult = await hashPassword(password)
+  const hashResult = await hashPassword(answers.password)
   if (hashResult.isErr()) {
-    await closePool(pool)
     console.error('  Error hashing password:', hashResult.error.message)
     process.exit(1)
   }
 
-  await ResultAsync.fromPromise(
-    pool.sql`
-      INSERT INTO "users" ("id", "email", "password_hash", "name", "role")
-      VALUES (gen_random_uuid(), ${email}, ${hashResult.value}, ${name}, 'admin')
-    `,
-    (e) => e
-  )
+  const pool = createPool(config)
+  const inserted = await insertAdminUser(pool, { email: answers.email, passwordHash: hashResult.value, name: answers.name })
   await closePool(pool)
-  log(`User "${email}" created.`)
+  if (inserted.isErr()) {
+    console.error(`  Error: could not create "${answers.email}" in "${config.database}": ${inserted.error.message}`)
+    process.exit(1)
+  }
+  log(`User "${answers.email}" created. Sign in at /admin.`)
 }
 
 // -- build --
@@ -1169,7 +1282,8 @@ async function runUserCreate (): Promise<void> {
 async function runBuild (): Promise<void> {
   log('Building for production...')
   const pm = detectPackageManager()
-  const ok = exec(`${pm} exec tsc`, process.cwd())
+  // stdio inherit: the compiler's own messages are the "errors above".
+  const ok = safeExecSyncInherit(`${pm} exec tsc`, process.cwd()).isOk()
   if (!ok) {
     console.error('Build failed — TypeScript compilation errors above.')
     process.exit(1)
@@ -1295,19 +1409,36 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
     return true
   }
 
+  // One pool for the whole run, closed on every path: an open pool keeps
+  // idle connections, and with them the CLI process, alive.
   const pool = createPool(config)
+  const migrated = await migrateWithPool(pool, projectDir, migrationsDir)
+  await closePool(pool)
+  return migrated
+}
 
-  // Run telemetry package migrations first (if telemetry is enabled)
+// Telemetry package migrations run first. A failure here is reported but not
+// fatal: the package ships with every app, telemetry is opt-in, and the app's
+// own migrations should still run.
+async function runTelemetryMigrations (pool: DbPool, projectDir: string): Promise<void> {
   const telemetryMigrationsDir = join(projectDir, 'node_modules', '@valencets', 'telemetry', 'migrations')
-  if (existsSync(telemetryMigrationsDir)) {
-    const telLoadResult = await loadMigrations(telemetryMigrationsDir)
-    if (telLoadResult.isOk() && telLoadResult.value.length > 0) {
-      const telResult = await runMigrations(pool, telLoadResult.value)
-      if (telResult.isOk() && telResult.value > 0) {
-        log(`Applied ${telResult.value} telemetry migration(s).`)
-      }
-    }
+  if (!existsSync(telemetryMigrationsDir)) return
+  const telLoadResult = await loadMigrations(telemetryMigrationsDir)
+  if (telLoadResult.isErr()) {
+    console.error(`  Telemetry migrations could not be loaded: ${telLoadResult.error.message}`)
+    return
   }
+  if (telLoadResult.value.length === 0) return
+  const telResult = await runMigrations(pool, telLoadResult.value)
+  if (telResult.isErr()) {
+    console.error(`  Telemetry migration error: ${telResult.error.message}`)
+    return
+  }
+  if (telResult.value > 0) log(`Applied ${telResult.value} telemetry migration(s).`)
+}
+
+async function migrateWithPool (pool: DbPool, projectDir: string, migrationsDir: string): Promise<boolean> {
+  await runTelemetryMigrations(pool, projectDir)
 
   const loadResult = await loadMigrations(migrationsDir)
   if (loadResult.isErr()) {
@@ -1322,15 +1453,21 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
   }
 
   const result = await runMigrations(pool, migrations)
-  await closePool(pool)
-
   if (result.isErr()) {
     log(`Migration error: ${result.error.message}`)
     return false
   }
 
-  // Validate column naming conventions on all tables (best-effort, non-fatal)
-  await ResultAsync.fromPromise(
+  // Runs before the caller closes the pool: a closed pool rejects every
+  // query, and these warnings used to be lost that way.
+  await warnAboutColumnNames(pool)
+  log(`Applied ${result.value} migration(s).`)
+  return true
+}
+
+// Column naming conventions on all tables: best-effort warnings, never fatal.
+async function warnAboutColumnNames (pool: DbPool): Promise<void> {
+  return ResultAsync.fromPromise(
     (async () => {
       const tables = await pool.sql.unsafe(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
@@ -1357,10 +1494,15 @@ async function runMigrationsForProject (projectDir: string, config: DbConfig): P
       }
     })(),
     () => null
-  )
+  ).unwrapOr(undefined)
+}
 
-  log(`Applied ${result.value} migration(s).`)
-  return true
+async function seedTarget (target: DbConfig): Promise<void> {
+  log(`Seeding "${target.database}"...`)
+  const seedPool = createPool(target)
+  const seedResult = await ResultAsync.fromPromise(seedDatabase(seedPool), () => null)
+  await closePool(seedPool)
+  log(seedResult.isOk() ? 'Seed data inserted.' : 'Warning: seed data insertion failed. The database may already have data.')
 }
 
 export async function seedDatabase (pool: DbPool): Promise<void> {

@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import type { Server, IncomingMessage, ServerResponse } from 'node:http'
 import { buildCms } from '@valencets/cms'
-import type { CmsInstance, CollectionConfig, RestRouteEntry } from '@valencets/cms'
+import type { CmsInstance, CollectionConfig, LocalizationConfig, RestRouteEntry } from '@valencets/cms'
 import type { DbPool } from '@valencets/db'
 
 interface RouteMatch {
@@ -52,6 +52,7 @@ export interface TestAppConfig {
   readonly secret?: string | undefined
   readonly uploadDir?: string | undefined
   readonly requireAuth?: boolean | undefined
+  readonly localization?: LocalizationConfig | undefined
 }
 
 export function createTestApp (config: TestAppConfig): TestApp {
@@ -60,7 +61,8 @@ export function createTestApp (config: TestAppConfig): TestApp {
     secret: config.secret ?? 'test-secret',
     collections: config.collections,
     uploadDir: config.uploadDir,
-    requireAuth: config.requireAuth
+    requireAuth: config.requireAuth,
+    localization: config.localization
   })
 
   if (cmsResult.isErr()) {

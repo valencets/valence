@@ -16,7 +16,8 @@
   ],
   "scripts": {
     "build": "tsc",
-    "test": "vitest run"
+    "test": "vitest run",
+    "bench": "vitest bench --run"
   },
   "license": "MIT",
   "repository": {
@@ -26,7 +27,6 @@
   },
   "devDependencies": {
     "happy-dom": "^20.8.9",
-    "tinybench": "^6.0.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"
   },

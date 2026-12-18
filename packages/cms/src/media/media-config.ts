@@ -36,6 +36,29 @@ export function getMediaFields (): readonly FieldConfig[] {
   ]
 }
 
+/**
+ * Adds the media fields to an upload collection, after its own fields. A field the
+ * collection already declares under one of those names is kept as declared.
+ */
+export function injectMediaFields (collection: CollectionConfig): CollectionConfig {
+  if (!isUploadEnabled(collection)) return collection
+  const existingNames = new Set(collection.fields.map(f => f.name))
+  const mediaFields = getMediaFields().filter(f => !existingNames.has(f.name))
+  return { ...collection, fields: [...collection.fields, ...mediaFields] }
+}
+
+/**
+ * Columns the migration generator adds for an upload config that are not fields:
+ * the focal point and the image size variants.
+ */
+export function getUploadColumnNames (collection: CollectionConfig): readonly string[] {
+  const uploadConfig = getUploadConfig(collection)
+  if (uploadConfig === null) return []
+  const focal = uploadConfig.focalPoint ? ['focalX', 'focalY'] : []
+  const sizes = uploadConfig.imageSizes && uploadConfig.imageSizes.length > 0 ? ['sizes'] : []
+  return [...focal, ...sizes]
+}
+
 const MIME_MAP: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',

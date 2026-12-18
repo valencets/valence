@@ -34,6 +34,7 @@ export interface FieldBaseConfig {
   readonly required?: boolean | undefined
   readonly unique?: boolean | undefined
   readonly index?: boolean | undefined
+  /** Filled in when a create leaves the field out; a value given (null, '') wins. Not for passwords. */
   readonly defaultValue?: string | number | boolean | null | undefined
   readonly hidden?: boolean | undefined
   readonly localized?: boolean | undefined

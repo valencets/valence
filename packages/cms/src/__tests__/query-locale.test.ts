@@ -162,3 +162,39 @@ describe('query builder .locale()', () => {
     expect(sql).not.toContain("e's")
   })
 })
+
+describe('query builder fallback option', () => {
+  function setup (fallback: boolean | undefined) {
+    const pool = makeMockPool([{ id: '1', title: 'Hello' }])
+    const registry = createCollectionRegistry()
+    registry.register(collection({
+      slug: 'posts',
+      fields: [field.text({ name: 'title', required: true, localized: true })]
+    }))
+    const qb = createQueryBuilder(pool, registry, 'en', { fallback })
+    return { pool, qb }
+  }
+
+  function lastSql (pool: ReturnType<typeof makeMockPool>): string {
+    const calls = (pool.sql.unsafe as ReturnType<typeof vi.fn>).mock.calls
+    return calls[calls.length - 1]![0] as string
+  }
+
+  it('reads only the asked locale, in the select list and in WHERE, when fallback is false', async () => {
+    const { pool, qb } = setup(false)
+    await qb.query('posts').locale('es').where('title', 'equals', 'Hola').all()
+    const sql = lastSql(pool)
+    expect(sql).not.toContain("'en'")
+    expect(sql).not.toContain('COALESCE')
+    expect(sql).toContain('"title"->>\'es\' AS "title"')
+    expect(sql).toContain('"title"->>\'es\' = $1')
+  })
+
+  it('falls back to the default locale when fallback is true or left out', async () => {
+    for (const fallback of [true, undefined]) {
+      const { pool, qb } = setup(fallback)
+      await qb.query('posts').locale('es').all()
+      expect(lastSql(pool)).toContain('COALESCE("title"->>\'es\', "title"->>\'en\')')
+    }
+  })
+})

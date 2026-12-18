@@ -26,6 +26,14 @@ describe('buildCms()', () => {
     expect(cms.collections.has('posts')).toBe(true)
   })
 
+  it('exposes the localization it was built with, so GraphQL can check a locale against it', () => {
+    const localization = { defaultLocale: 'en', locales: [{ code: 'en', label: 'English' }, { code: 'es', label: 'Español' }] }
+    const withLocales = buildCms({ db: makeMockPool(), secret: 'test-secret', collections: [], localization })
+    expect(withLocales.unwrap().localization).toEqual(localization)
+    const without = buildCms({ db: makeMockPool(), secret: 'test-secret', collections: [] })
+    expect(without.unwrap().localization).toBeUndefined()
+  })
+
   it('registers globals', () => {
     const config: CmsConfig = {
       db: makeMockPool(),

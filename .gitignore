@@ -26,3 +26,5 @@ packages/*/temp/
 packages/ui/storybook-static/
 .storybook-tmp/
 .cost-gate-session.json
+# Temp output of scripts/check-doc-snippets.mjs
+.doc-snippets/

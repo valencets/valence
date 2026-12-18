@@ -10,7 +10,8 @@ import type { CollectionConfig } from '@valencets/cms';
 import type { DbPool } from '@valencets/db';
 import { field } from '@valencets/cms';
 import { global as global_2 } from '@valencets/cms';
-import { IncomingMessage } from 'node:http';
+import type { IncomingMessage } from 'node:http';
+import type { LocalizationConfig } from '@valencets/cms';
 import type { Result } from '@valencets/resultkit';
 import { ResultAsync } from '@valencets/resultkit';
 import type { Server } from 'node:http';
@@ -29,6 +30,7 @@ export interface ActionContext {
     readonly params: Record<string, string>;
     // (undocumented)
     readonly pool: DbPool;
+    readonly readStoreState: (slug: string) => Promise<StoreState | null>;
     // (undocumented)
     readonly req: IncomingMessage;
 }
@@ -57,7 +59,7 @@ export interface ActionResult {
 export function buildGeneratedRouteMap(routes: readonly GeneratedRoute[], projectDir: string, storeHydrator?: StoreHydrator): Map<string, Map<string, RouteHandler>>;
 
 // @public (undocumented)
-export function buildUserRouteMap(routes: readonly RouteConfig[] | undefined, projectDir: string, pool: DbPool, cms: CmsInstance, storeHydrator?: StoreHydrator): Map<string, Map<string, RouteHandler>>;
+export function buildUserRouteMap(routes: readonly RouteConfig[] | undefined, projectDir: string, pool: DbPool, cms: CmsInstance, storeHydrator?: StoreHydrator, options?: UserRouteOptions): Map<string, Map<string, RouteHandler>>;
 
 export { collection }
 
@@ -68,6 +70,9 @@ export interface ConfigError {
     // (undocumented)
     readonly message: string;
 }
+
+// @public (undocumented)
+export const DEFAULT_ACTION_MAX_BODY_BYTES = 1048576;
 
 // @public (undocumented)
 export function defineConfig(config: ValenceConfig): Result<ResolvedValenceConfig, ConfigError>;
@@ -133,6 +138,7 @@ export interface LoaderContext {
     readonly pool: DbPool;
     // (undocumented)
     readonly query: URLSearchParams;
+    readonly readStoreState: (slug: string) => Promise<StoreState | null>;
     // (undocumented)
     readonly req: IncomingMessage;
 }
@@ -163,14 +169,35 @@ export interface OnServerContext {
     readonly cms: CmsInstance;
     // (undocumented)
     readonly pool: DbPool;
+    readonly readStoreState: (slug: string, req: IncomingMessage, res: ServerResponse) => Promise<StoreState | null>;
     // (undocumented)
     readonly registerRoute: (method: string, path: string, handler: RouteHandler) => void;
     // (undocumented)
     readonly server: Server;
 }
 
+// @public
+export function readActionBody(req: IncomingMessage, maxBytes?: number): Promise<Result<string, RequestBodyError>>;
+
+// @public
+export function readRequestBody(req: IncomingMessage, maxBytes?: number): Promise<string>;
+
 // @public (undocumented)
-export function readRequestBody(req: IncomingMessage): Promise<string>;
+export interface RequestBodyError {
+    // (undocumented)
+    readonly code: RequestBodyErrorCode;
+    // (undocumented)
+    readonly message: string;
+}
+
+// @public (undocumented)
+export const RequestBodyErrorCode: Readonly<{
+    readonly TOO_LARGE: "TOO_LARGE";
+    readonly STREAM_ERROR: "STREAM_ERROR";
+}>;
+
+// @public (undocumented)
+export type RequestBodyErrorCode = typeof RequestBodyErrorCode[keyof typeof RequestBodyErrorCode];
 
 // @public (undocumented)
 export interface ResolvedValenceConfig {
@@ -198,6 +225,8 @@ export interface ResolvedValenceConfig {
     // (undocumented)
     readonly graphql?: boolean | undefined;
     // (undocumented)
+    readonly localization?: LocalizationConfig | undefined;
+    // (undocumented)
     readonly media?: {
         readonly uploadDir: string;
         readonly maxUploadBytes: number;
@@ -207,9 +236,15 @@ export interface ResolvedValenceConfig {
     // (undocumented)
     readonly routes?: readonly RouteConfig[] | undefined;
     // (undocumented)
+    readonly scheduledPublish: {
+        readonly enabled: boolean;
+        readonly intervalMs: number;
+    };
+    // (undocumented)
     readonly server: {
         readonly port: number;
         readonly host: string;
+        readonly maxBodyBytes: number;
     };
     // (undocumented)
     readonly stores?: readonly StoreInput[] | undefined;
@@ -274,6 +309,11 @@ export interface StoreWiringOptions {
 }
 
 // @public (undocumented)
+export interface UserRouteOptions {
+    readonly maxBodyBytes?: number | undefined;
+}
+
+// @public (undocumented)
 export interface ValenceConfig {
     // (undocumented)
     readonly admin?: {
@@ -298,6 +338,7 @@ export interface ValenceConfig {
     };
     // (undocumented)
     readonly graphql?: boolean | undefined;
+    readonly localization?: LocalizationConfig | undefined;
     // (undocumented)
     readonly media?: {
         readonly uploadDir: string;
@@ -307,10 +348,15 @@ export interface ValenceConfig {
     readonly onServer?: ((ctx: OnServerContext) => void | Promise<void>) | undefined;
     // (undocumented)
     readonly routes?: readonly RouteConfig[] | undefined;
+    readonly scheduledPublish?: {
+        readonly enabled?: boolean | undefined;
+        readonly intervalMs?: number | undefined;
+    } | undefined;
     // (undocumented)
     readonly server: {
         readonly port: number;
         readonly host?: string | undefined;
+        readonly maxBodyBytes?: number | undefined;
     };
     // (undocumented)
     readonly stores?: readonly StoreInput[] | undefined;

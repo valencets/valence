@@ -70,6 +70,7 @@ export {
   generateCreateTable,
   generateCreateTableSql,
   generateAlterTableSql,
+  generateSchemaSyncSql,
   safeQuery
 } from './db/index.js'
 
@@ -82,6 +83,9 @@ export type {
   CollectionQueryBuilder,
   MigrationOutput,
   SchemaChanges,
+  ExistingTables,
+  SchemaSyncOptions,
+  SchemaSyncPlan,
   SqlValue,
   DocumentRow,
   DocumentData
@@ -95,11 +99,13 @@ export type {
   FieldAccess
 } from './access/index.js'
 
-export { runHooks, runFieldHooks } from './hooks/index.js'
+export { runHooks, runFieldHooks, runBeforeValidate } from './hooks/index.js'
 export type {
   HookFunction,
   HookArgs,
   HookData,
+  HookValue,
+  HookDb,
   CollectionHooks,
   FieldHooks
 } from './hooks/index.js'
@@ -144,7 +150,7 @@ export {
   escapeHtml
 } from './admin/index.js'
 
-export { isUploadEnabled, getMediaFields, getMimeType, getUploadConfig, createServeHandler, buildMediaUrl, createUploadHandler, createLocalStorage, processImageSizes } from './media/index.js'
+export { isUploadEnabled, getMediaFields, injectMediaFields, getMimeType, getUploadConfig, createServeHandler, buildMediaUrl, createUploadHandler, createLocalStorage, processImageSizes } from './media/index.js'
 export type { ImageSize, UploadConfig, UploadResult, SizeMetadata, StorageAdapter, ProcessedImage, FocalPoint } from './media/index.js'
 
 export { buildCms } from './config/index.js'

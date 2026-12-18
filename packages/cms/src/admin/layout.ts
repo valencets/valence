@@ -4,6 +4,7 @@ import type { FlashMessage } from './flash.js'
 import { escapeHtml } from './escape.js'
 import { renderToast } from './toast.js'
 import { getCriticalCss } from './km-theme.js'
+import { renderAdminClientScripts } from './admin-client-script.js'
 
 interface LayoutArgs {
   readonly title: string
@@ -84,7 +85,7 @@ ${navItems}
     })()
   </script>`
     : ''}
-  <script type="module" src="/admin/_assets/admin-client.js"${args.nonce ? ` nonce="${args.nonce}"` : ' nonce="' + CSP_NONCE_PLACEHOLDER + '"'}></script>
+  ${renderAdminClientScripts(args.nonce ?? CSP_NONCE_PLACEHOLDER)}
 </body>
 </html>`
 }

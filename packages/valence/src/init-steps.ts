@@ -43,7 +43,8 @@ export function askWithDefault (rl: PromptSource, question: string, fallback: st
       resolve(value)
     }
     rl.once('close', () => { settle(fallback) })
-    rl.question(`  ${question} (${fallback}): `).then(
+    const hint = fallback === '' ? '' : ` (${fallback})`
+    rl.question(`  ${question}${hint}: `).then(
       (answer) => { settle(answer.trim() === '' ? fallback : answer.trim()) },
       () => { settle(fallback) }
     )
@@ -64,29 +65,6 @@ export interface DbConnectionAnswers {
   readonly dbPort: string
   readonly dbUser: string
   readonly dbPassword: string
-}
-
-export interface CommandInvocation {
-  readonly file: string
-  readonly args: readonly string[]
-  readonly env: Readonly<{ [key: string]: string }>
-}
-
-/**
- * `valence dev` works on `<name>_dev` and `valence start` on `<name>` —
- * init creates both so neither command's first run trips over a missing
- * database. Connection details come from the answers, not from whatever
- * OS user happens to be running init — and they travel as argv entries
- * through execFile, never through a shell, so metacharacters in an
- * answer are inert data instead of commands.
- */
-export function createDbInvocations (answers: DbConnectionAnswers): readonly CommandInvocation[] {
-  const flags = ['-h', answers.dbHost, '-p', answers.dbPort, '-U', answers.dbUser]
-  const env = Object.freeze({ PGPASSWORD: answers.dbPassword })
-  return [
-    { file: 'createdb', args: [...flags, answers.dbName], env },
-    { file: 'createdb', args: [...flags, `${answers.dbName}_dev`], env }
-  ]
 }
 
 export interface MigrationTarget {
@@ -116,20 +94,47 @@ export function migrationTargets (answers: DbConnectionAnswers): readonly Migrat
   ]
 }
 
+export type PackageManager = 'npm' | 'pnpm' | 'yarn'
+
+const USER_AGENT_PREFIXES: ReadonlyArray<readonly [string, PackageManager]> = [
+  ['pnpm/', 'pnpm'],
+  ['yarn/', 'yarn']
+]
+
+/**
+ * `npx`, `pnpm dlx` and `yarn dlx` all set npm_config_user_agent. Init
+ * installs with, and its messages speak, whichever one the user ran —
+ * npm otherwise, because Node ships it and corepack is gone from Node 25.
+ */
+export function detectInvokingPackageManager (userAgent: string | undefined): PackageManager {
+  const agent = userAgent ?? ''
+  const match = USER_AGENT_PREFIXES.find(([prefix]) => agent.startsWith(prefix))
+  return match?.[1] ?? 'npm'
+}
+
+export function runScriptCommand (pm: PackageManager, script: string): string {
+  return pm === 'npm' ? `npm run ${script}` : `${pm} ${script}`
+}
+
+function nextSteps (projectName: string, serverPort: number | string, learnUrl: string, pm: PackageManager): string {
+  return `    cd ${projectName}
+    ${runScriptCommand(pm, 'user:create')}   # your admin user for /admin (email, password, name)
+    ${runScriptCommand(pm, 'dev')}
+
+  Site:  http://localhost:${serverPort}
+  Admin: http://localhost:${serverPort}/admin  (sign in with the user you just created)${learnUrl}
+`
+}
+
 /** The closing message earns its optimism: any failed step turns it into
  *  an honest checklist instead of "your project is ready". */
-export function initSummary (projectName: string, serverPort: number | string, failures: readonly string[], learnMode: boolean): string {
+export function initSummary (projectName: string, serverPort: number | string, failures: readonly string[], learnMode: boolean, pm: PackageManager = 'npm'): string {
   const learnUrl = learnMode ? `\n  Tutorial: http://localhost:${serverPort}/_learn` : ''
   if (failures.length === 0) {
     return `
   Done. Your project is ready.
 
-    cd ${projectName}
-    pnpm dev
-
-  Site:  http://localhost:${serverPort}
-  Admin: http://localhost:${serverPort}/admin${learnUrl}
-`
+${nextSteps(projectName, serverPort, learnUrl, pm)}`
   }
   const list = failures.map(f => `    - ${f}`).join('\n')
   return `
@@ -139,12 +144,7 @@ ${list}
 
   Fix these before running the project:
 
-    cd ${projectName}
-    pnpm dev
-
-  Site:  http://localhost:${serverPort}
-  Admin: http://localhost:${serverPort}/admin${learnUrl}
-`
+${nextSteps(projectName, serverPort, learnUrl, pm)}`
 }
 
 interface LineSource {
@@ -167,7 +167,6 @@ export interface PromptQueue {
 export function createPromptQueue (input: LineSource, write: (prompt: string) => void): PromptQueue {
   const lines: string[] = []
   const waiters: Array<{ resolve: (value: string) => void; reject: (cause: Error) => void }> = []
-  const closeCallbacks: Array<() => void> = []
   let closed = false
 
   input.on('line', (line: string) => {
@@ -179,7 +178,6 @@ export function createPromptQueue (input: LineSource, write: (prompt: string) =>
   input.on('close', () => {
     closed = true
     for (const waiter of waiters.splice(0)) waiter.reject(new Error('input closed'))
-    for (const callback of closeCallbacks.splice(0)) callback()
   })
 
   return {
@@ -190,10 +188,10 @@ export function createPromptQueue (input: LineSource, write: (prompt: string) =>
       if (closed) return Promise.reject(new Error('input closed'))
       return new Promise((resolve, reject) => { waiters.push({ resolve, reject }) })
     },
-    once (event: string, fn: () => void): void {
-      if (event !== 'close' || closed) return
-      closeCallbacks.push(fn)
-    }
+    // EOF reaches askWithDefault as a rejected question, never as a
+    // 'close' callback: a line that already answered a question must win
+    // over a close that arrives before the answer's promise settles.
+    once (_event: string, _fn: () => void): void {}
   }
 }
 

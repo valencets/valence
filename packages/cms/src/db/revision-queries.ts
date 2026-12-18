@@ -1,4 +1,4 @@
-import { ResultAsync } from '@valencets/resultkit'
+import { ResultAsync, fromThrowable } from '@valencets/resultkit'
 import type { DbPool } from '@valencets/db'
 import type { CmsError } from '../schema/types.js'
 import { safeQuery } from './safe-query.js'
@@ -10,6 +10,26 @@ export interface RevisionRow {
   readonly revision_number: number
   readonly data: Record<string, string | number | boolean | null>
   readonly created_at: string
+}
+
+type RevisionData = RevisionRow['data']
+
+const safeJsonParse = fromThrowable((text: string): unknown => JSON.parse(text), () => null)
+
+function isRevisionData (value: unknown): value is RevisionData {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// Revisions saved before the ::text::jsonb cast hold the document as one JSON string
+function toRevisionData (data: unknown): RevisionData {
+  if (isRevisionData(data)) return data
+  if (typeof data !== 'string') return {}
+  const parsed = safeJsonParse(data)
+  return parsed.isOk() && isRevisionData(parsed.value) ? parsed.value : {}
+}
+
+function readRow (row: RevisionRow): RevisionRow {
+  return { ...row, data: toRevisionData(row.data) }
 }
 
 export function saveRevision (
@@ -26,9 +46,10 @@ export function saveRevision (
     const nextNumber = (rows[0]?.max ?? 0) + 1
     return safeQuery<RevisionRow[]>(
       pool,
-      'INSERT INTO "document_revisions" ("collection_slug", "document_id", "revision_number", "data") VALUES ($1, $2, $3, $4) RETURNING *',
+      'INSERT INTO "document_revisions" ("collection_slug", "document_id", "revision_number", "data") VALUES ($1, $2, $3, $4::text::jsonb) RETURNING *',
+      // A string bound to JSONB is encoded again by postgres.js; sent as text and cast, it is the object
       [collectionSlug, documentId, nextNumber, JSON.stringify(data)]
-    ).map(inserted => inserted[0] as RevisionRow)
+    ).map(inserted => readRow(inserted[0] as RevisionRow))
   })
 }
 
@@ -41,7 +62,7 @@ export function getRevisions (
     pool,
     'SELECT * FROM "document_revisions" WHERE "collection_slug" = $1 AND "document_id" = $2 ORDER BY "revision_number" DESC',
     [collectionSlug, documentId]
-  )
+  ).map(rows => rows.map(readRow))
 }
 
 export function getRevision (
@@ -54,5 +75,5 @@ export function getRevision (
     pool,
     'SELECT * FROM "document_revisions" WHERE "collection_slug" = $1 AND "document_id" = $2 AND "revision_number" = $3 LIMIT 1',
     [collectionSlug, documentId, revisionNumber]
-  ).map(rows => rows[0] ?? null)
+  ).map(rows => rows[0] === undefined ? null : readRow(rows[0]))
 }

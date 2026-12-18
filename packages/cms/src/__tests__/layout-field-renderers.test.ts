@@ -241,7 +241,7 @@ describe('renderFieldInput — collapsible', () => {
 
 // --- Container fields pass formData to children ---
 
-describe('renderFieldInput — group with formData', () => {
+describe('renderFieldInput — group values', () => {
   const groupField = field.group({
     name: 'meta',
     label: 'Meta',
@@ -251,27 +251,32 @@ describe('renderFieldInput — group with formData', () => {
     ]
   })
 
-  it('renders child inputs with values from formData', () => {
-    const formData = { metaTitle: 'My Title', metaDescription: 'My description' }
-    const html = renderFieldInput(groupField, '', undefined, undefined, formData)
+  // #389: a group is one JSONB column, so its children read the group's own value and
+  // post under bracketed names, never top-level form data.
+  it('renders child inputs with values from the group value', () => {
+    const value = JSON.stringify({ metaTitle: 'My Title', metaDescription: 'My description' })
+    const html = renderFieldInput(groupField, value)
     expect(html).toContain('value="My Title"')
     expect(html).toContain('My description</textarea>')
   })
 
-  it('renders empty child inputs when formData is not provided', () => {
+  it('renders empty child inputs under bracketed names when there is no value', () => {
     const html = renderFieldInput(groupField, '')
     expect(html).toContain('value=""')
-    expect(html).toContain('name="metaTitle"')
-    expect(html).toContain('name="metaDescription"')
+    expect(html).toContain('name="meta[metaTitle]"')
+    expect(html).toContain('name="meta[metaDescription]"')
   })
 
-  it('renders empty string for children missing from formData', () => {
-    const formData = { metaTitle: 'Only Title' }
-    const html = renderFieldInput(groupField, '', undefined, undefined, formData)
+  it('renders empty string for children missing from the group value', () => {
+    const html = renderFieldInput(groupField, JSON.stringify({ metaTitle: 'Only Title' }))
     expect(html).toContain('value="Only Title"')
-    // metaDescription is missing from formData, should get empty string
-    expect(html).toContain('name="metaDescription"')
+    expect(html).toContain('name="meta[metaDescription]"')
     expect(html).toContain('></textarea>')
+  })
+
+  it('ignores top-level form data with the same name as a child', () => {
+    const html = renderFieldInput(groupField, '', undefined, undefined, { metaTitle: 'Top level' })
+    expect(html).not.toContain('Top level')
   })
 })
 

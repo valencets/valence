@@ -38,6 +38,12 @@ function readJsonBody (req: IncomingMessage): Promise<Result<string, BodyError>>
       settled = true
       resolve(result)
     }
+    // The route awaits the session first, so the client may already be gone;
+    // a destroyed request emits nothing more.
+    if (req.destroyed) {
+      settle(err('STREAM_ERROR'))
+      return
+    }
     req.on('data', (chunk: Buffer) => {
       total += chunk.length
       if (total > MAX_BODY_BYTES) {
@@ -48,6 +54,9 @@ function readJsonBody (req: IncomingMessage): Promise<Result<string, BodyError>>
     })
     req.on('end', () => { settle(ok(Buffer.concat(chunks).toString('utf-8'))) })
     req.on('error', () => { settle(err('STREAM_ERROR')) })
+    req.on('aborted', () => { settle(err('STREAM_ERROR')) })
+    // 'close' after 'end' is a no-op; before 'end' the body never finished.
+    req.on('close', () => { settle(err('STREAM_ERROR')) })
   })
 }
 
@@ -115,7 +124,12 @@ async function resolveIdentity (
 
 function sendJson (res: ServerResponse, statusCode: number, payload: { readonly [key: string]: unknown }): void {
   const body = JSON.stringify(payload)
-  res.writeHead(statusCode, { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)) })
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json',
+    'Content-Length': String(Buffer.byteLength(body)),
+    // A 413 leaves the rest of the body unread; closing stops Node reading and discarding it.
+    ...(statusCode === 413 ? { Connection: 'close' } : {})
+  })
   res.end(body)
 }
 
@@ -156,6 +170,9 @@ export interface StoreHydrator {
   (req: IncomingMessage, res: ServerResponse, html: string): Promise<string>
   readonly readState: (slug: string, req: IncomingMessage, res: ServerResponse) => Promise<StoreState | null>
 }
+
+export { createLateStoreReader } from './late-store-reader.js'
+export type { LateStoreReader } from './late-store-reader.js'
 
 export function registerStoreRoutesOnServer (
   storeInputs: readonly StoreInput[],

@@ -3,11 +3,17 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CollectionConfig, CmsInstance } from '@valencets/cms'
 import type { DbPool } from '@valencets/db'
-import type { RouteConfig, RouteHandler, LoaderContext } from './define-config.js'
-import { sendHtml } from '@valencets/core/server'
+import type { RouteConfig, RouteHandler, LoaderContext, ActionContext } from './define-config.js'
+import { sendHtml, isFragmentRequest } from '@valencets/core/server'
 import { executeLoader, serializeLoaderData, injectLoaderData } from './loader.js'
 import type { StoreHydrator } from './store-wiring.js'
-import { executeAction, readRequestBody } from './action.js'
+import { executeAction, readActionBody, DEFAULT_ACTION_MAX_BODY_BYTES } from './action.js'
+import type { RequestBodyError } from './action.js'
+
+export interface UserRouteOptions {
+  /** Largest form post an action route buffers, in bytes; larger posts get 413. Defaults to 1 MB. */
+  readonly maxBodyBytes?: number | undefined
+}
 
 export interface GeneratedRoute {
   readonly path: string
@@ -56,9 +62,6 @@ const listTemplatePath = (projectDir: string, slug: string): string =>
 const detailTemplatePath = (projectDir: string, slug: string): string =>
   join(projectDir, 'src', 'pages', slug, 'ui', 'detail.html')
 
-const isFragment = (req: IncomingMessage): boolean =>
-  req.headers['x-valence-fragment'] === 'true'
-
 function makeGeneratedHandler (route: GeneratedRoute, projectDir: string, storeHydrator?: StoreHydrator): RouteHandler {
   const templatePath = route.type === 'list'
     ? listTemplatePath(projectDir, route.collection)
@@ -72,7 +75,7 @@ function makeGeneratedHandler (route: GeneratedRoute, projectDir: string, storeH
       return
     }
 
-    const fragment = isFragment(req)
+    const fragment = isFragmentRequest(req)
     const body = JSON.stringify({
       collection: route.collection,
       type: route.type,
@@ -154,7 +157,7 @@ function makeLoaderHandler (
 
   return async (req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> => {
     const query = extractQueryFromReq(req)
-    const ctx: LoaderContext = { params, query, req, pool, cms }
+    const ctx: LoaderContext = { params, query, req, pool, cms, readStoreState: storeReaderFor(storeHydrator, req, res) }
     const loaderResult = await executeLoader(loader, ctx)
 
     if (loaderResult.isErr()) {
@@ -190,19 +193,47 @@ function makeLoaderHandler (
   }
 }
 
+function storeReaderFor (
+  storeHydrator: StoreHydrator | undefined,
+  req: IncomingMessage,
+  res: ServerResponse
+): LoaderContext['readStoreState'] {
+  return async (slug) => storeHydrator === undefined ? null : await storeHydrator.readState(slug, req, res)
+}
+
+// The body read failed: 413 for an oversized post, 400 for a broken stream.
+// Connection: close because the rest of an oversized body is never read.
+function sendBodyError (res: ServerResponse, error: RequestBodyError): void {
+  if (res.headersSent || res.writableEnded) return
+  const tooLarge = error.code === 'TOO_LARGE'
+  const body = tooLarge ? 'Request entity too large' : 'Bad Request'
+  res.writeHead(tooLarge ? 413 : 400, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    Connection: 'close'
+  })
+  res.end(body)
+}
+
 function makeActionHandler (
   route: RouteConfig,
   projectDir: string,
   pool: DbPool,
-  cms: CmsInstance
+  cms: CmsInstance,
+  storeHydrator: StoreHydrator | undefined,
+  maxBodyBytes: number
 ): RouteHandler {
   const action = route.action!
   const templatePath = resolveTemplatePath(route.path, projectDir)
 
   return async (req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> => {
-    const rawBody = await readRequestBody(req)
-    const body = new URLSearchParams(rawBody)
-    const ctx = { params, body, req, pool, cms }
+    const read = await readActionBody(req, maxBodyBytes)
+    if (read.isErr()) {
+      sendBodyError(res, read.error)
+      return
+    }
+    const body = new URLSearchParams(read.value)
+    const ctx: ActionContext = { params, body, req, pool, cms, readStoreState: storeReaderFor(storeHydrator, req, res) }
     const actionResult = await executeAction(action, ctx)
 
     if (actionResult.isErr()) {
@@ -240,10 +271,12 @@ export function buildUserRouteMap (
   projectDir: string,
   pool: DbPool,
   cms: CmsInstance,
-  storeHydrator?: StoreHydrator
+  storeHydrator?: StoreHydrator,
+  options?: UserRouteOptions
 ): Map<string, Map<string, RouteHandler>> {
   const routeMap = new Map<string, Map<string, RouteHandler>>()
   if (routes === undefined) return routeMap
+  const maxBodyBytes = options?.maxBodyBytes ?? DEFAULT_ACTION_MAX_BODY_BYTES
 
   for (const route of routes) {
     let methodMap = routeMap.get(route.path)
@@ -267,7 +300,7 @@ export function buildUserRouteMap (
       if (route.loader !== undefined && actionMethod === 'GET') {
         continue
       }
-      methodMap.set(actionMethod, makeActionHandler(route, projectDir, pool, cms))
+      methodMap.set(actionMethod, makeActionHandler(route, projectDir, pool, cms, storeHydrator, maxBodyBytes))
     }
   }
 

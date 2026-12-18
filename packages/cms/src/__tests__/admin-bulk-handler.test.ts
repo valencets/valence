@@ -157,6 +157,27 @@ describe('admin bulk handler — delete action', () => {
   })
 })
 
+describe('admin bulk handler — several selected rows (#378)', () => {
+  it('applies the action to every checked row, not only the last one', async () => {
+    const registry = createCollectionRegistry()
+    registry.register(makePostsCollection())
+    const pool = makeMockPool([{ id: 'abc', title: 'Test', slug: 'test', deleted_at: '2026-01-01' }])
+    const routes = createAdminRoutes(pool, registry, { requireAuth: false })
+    const csrfToken = await getValidCsrfToken(routes, 'posts')
+    const body = `_csrf=${encodeURIComponent(csrfToken)}&action=delete&ids=id-a&ids=id-b&ids=id-c`
+    const res = makeMockRes()
+
+    await routes.get('/admin/posts/bulk')!.POST!(makeMockReq(body), res, {})
+
+    const unsafeCalls = vi.mocked(pool.sql.unsafe).mock.calls as unknown[][]
+    const params = unsafeCalls.flatMap(call => (call[1] ?? []) as unknown[])
+    expect(params).toEqual(expect.arrayContaining(['id-a', 'id-b', 'id-c']))
+    const cookie = res.setHeader.mock.calls.find((c: [string, string]) => c[0] === 'Set-Cookie')?.[1] ?? ''
+    const encoded = /cms_flash=([^;]+)/.exec(String(cookie))?.[1] ?? ''
+    expect(Buffer.from(encoded, 'base64url').toString('utf-8')).toContain('3 items updated')
+  })
+})
+
 describe('admin bulk handler — publish action', () => {
   it('calls api.update with publish flag for each selected ID and redirects', async () => {
     const registry = createCollectionRegistry()

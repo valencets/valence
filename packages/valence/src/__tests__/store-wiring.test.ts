@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { field } from '@valencets/store'
 import type { StoreInput } from '@valencets/store'
-import { registerStoreRoutesOnServer } from '../store-wiring.js'
+import { registerStoreRoutesOnServer, createLateStoreReader } from '../store-wiring.js'
 import type { RouteHandler } from '../define-config.js'
 
 interface CapturedResponse {
@@ -133,6 +133,16 @@ describe('registerStoreRoutesOnServer', () => {
     const huge = JSON.stringify({ args: { amount: 1 }, padding: 'x'.repeat(300_000) })
     const captured = await postMutation(routes, 'counter', 'increment', huge)
     expect(captured.statusCode).toBe(413)
+  })
+
+  it('closes the connection on a 413', async () => {
+    const { registerRoute, routes } = collectRoutes()
+    registerStoreRoutesOnServer([counterStore()], registerRoute)
+
+    const huge = JSON.stringify({ args: { amount: 1 }, padding: 'x'.repeat(300_000) })
+    const captured = await postMutation(routes, 'counter', 'increment', huge)
+    expect(captured.statusCode).toBe(413)
+    expect(captured.headers.Connection).toBe('close')
   })
 
   it('passes the configured pool through to mutation server fns', async () => {
@@ -600,6 +610,34 @@ describe('hydrator surface for fragment pages and custom routes', () => {
   })
 })
 
+describe('createLateStoreReader for onServer routes', () => {
+  const SECRET = 'wiring-test-secret'
+
+  it('answers null before the stores are wired', async () => {
+    const reader = createLateStoreReader()
+    expect(await reader.read('counter', mockReq(), mockRes())).toBeNull()
+  })
+
+  it('forwards to the hydrator once attached', async () => {
+    const { mintSignedSessionId } = await import('../store-session.js')
+    const token = mintSignedSessionId(SECRET)
+    const reader = createLateStoreReader()
+    const { registerRoute, routes } = collectRoutes()
+    const hydrator = registerStoreRoutesOnServer([counterStore()], registerRoute, { secret: SECRET })
+    reader.attach(hydrator)
+
+    await postMutation(routes, 'counter', 'increment', '{"args":{"amount":3}}', `session_id=${token}`)
+    const state = await reader.read('counter', mockReq({ cookie: `session_id=${token}` }), mockRes())
+    expect(state?.count).toBe(3)
+  })
+
+  it('stays null when attached with no hydrator (app without stores)', async () => {
+    const reader = createLateStoreReader()
+    reader.attach(undefined)
+    expect(await reader.read('counter', mockReq(), mockRes())).toBeNull()
+  })
+})
+
 describe('cookie flags from the transport', () => {
   const SECRET = 'wiring-test-secret'
 
@@ -620,5 +658,26 @@ describe('cookie flags from the transport', () => {
     const plainRes = mockRes()
     await hydrator!(plainReq, plainRes, '<body><div data-store="counter"></div></body>')
     expect(plainRes._captured.headers['Set-Cookie']).not.toContain('Secure')
+  })
+})
+
+describe('mutation body read after the client has already gone', () => {
+  it('answers 400 instead of waiting on a destroyed request', async () => {
+    const { registerRoute, routes } = collectRoutes()
+    registerStoreRoutesOnServer([counterStore()], registerRoute)
+    const handler = routes.get('POST /store/counter/:mutation')!
+    // A destroyed request emits no further events.
+    const req = Object.assign(new EventEmitter(), {
+      headers: { cookie: 'session_id=sess-a' },
+      method: 'POST',
+      destroyed: true
+    }) as unknown as IncomingMessage
+    const res = mockRes()
+    const outcome = await Promise.race([
+      handler(req, res, { mutation: 'increment' }).then(() => 'settled'),
+      new Promise<string>((resolve) => { setTimeout(() => { resolve('hung') }, 500) })
+    ])
+    expect(outcome).toBe('settled')
+    expect(res._captured.statusCode).toBe(400)
   })
 })

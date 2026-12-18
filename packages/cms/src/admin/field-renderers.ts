@@ -1,6 +1,9 @@
 import { fromThrowable } from '@valencets/resultkit'
 import type { FieldConfig } from '../schema/field-types.js'
 import { escapeHtml } from './escape.js'
+import { toFormValue } from './form-body.js'
+import { toDateInputValue } from './format-date.js'
+import { flattenFields } from '../schema/field-utils.js'
 
 export interface RelationOption {
   readonly id: string
@@ -80,12 +83,32 @@ function renderSelect (f: FieldConfig, value: string): string {
       return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
     }).join('')
     : ''
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}">${options}</select></label>`
+  // Without an empty choice the browser picks the first option, so saving the form
+  // would quietly store it in an optional select that had no value.
+  const emptyOpt = f.required ? '' : `<option value=""${value === '' ? ' selected' : ''}>\u2014 None \u2014</option>`
+  // A stored value that is no longer an option stays selected, so a save is refused with the
+  // field's name rather than quietly storing None or the first option
+  const known = 'options' in f && f.options.some(o => o.value === value)
+  const staleOpt = value === '' || known ? '' : `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)} (not an option)</option>`
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}">${emptyOpt}${staleOpt}${options}</select></label>`
+}
+
+// A date with a time of day gets a datetime-local input in UTC, as publish at does, so
+// saving the form does not cut it to midnight. The step lets the input hold stored seconds
+// (step="1") or milliseconds (step="0.001"); the default step of 60 would refuse them.
+function dateInputStep (inputValue: string): string {
+  if (inputValue.length > 19) return ' step="0.001"'
+  return inputValue.length > 16 ? ' step="1"' : ''
 }
 
 function renderDateInput (f: FieldConfig, value: string): string {
   const req = f.required ? ' required' : ''
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input class="form-input" type="date" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"${req}></label>`
+  const inputValue = toDateInputValue(value)
+  const withTime = inputValue.includes('T')
+  const type = withTime ? 'datetime-local' : 'date'
+  const step = withTime ? dateInputStep(inputValue) : ''
+  const zone = withTime ? ' (UTC)' : ''
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}${zone}</span><input class="form-input" type="${type}" name="${escapeHtml(f.name)}" value="${escapeHtml(inputValue)}"${step}${req}></label>`
 }
 
 function renderRichtextEditor (f: FieldConfig, value: string): string {
@@ -107,9 +130,23 @@ function renderRelation (f: FieldConfig, value: string, context?: RelationContex
   return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}"${req}>${emptyOpt}${optionTags}</select></label>`
 }
 
-function renderGroup (f: FieldConfig, _value: string, formData?: Record<string, string>): string {
-  const inner = 'fields' in f
-    ? f.fields.map(child => renderFieldInput(child, formData?.[child.name] ?? '', undefined, undefined, formData)).join('\n')
+const safeJsonParseValue = fromThrowable((text: string): unknown => JSON.parse(text), () => null)
+
+function parseGroupValue (value: string): { readonly [key: string]: unknown } {
+  if (!value) return {}
+  const result = safeJsonParseValue(value)
+  if (result.isErr()) return {}
+  const parsed = result.value
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? { ...parsed } : {}
+}
+
+// A group is one JSONB column: children read the group's own value and post as
+// `group[child]`, which decodeAdminForm rebuilds. Layout children are flattened, as the
+// group's schema flattens them.
+function renderGroup (f: FieldConfig, value: string): string {
+  const stored = parseGroupValue(value)
+  const inner = f.type === 'group'
+    ? flattenFields(f.fields).map(child => renderFieldInput({ ...child, name: `${f.name}[${child.name}]` }, toFormValue(stored[child.name]))).join('\n')
     : ''
   return `<fieldset><legend>${escapeHtml(f.label ?? f.name)}</legend>${inner}</fieldset>`
 }
@@ -118,8 +155,8 @@ function renderFocalPointUI (f: FieldConfig, storedPath: string, focalX: number,
   return `<div class="focal-point-selector" data-field="${escapeHtml(f.name)}">` +
     `<img src="/media/${escapeHtml(storedPath)}" class="focal-point-image" alt="">` +
     `<div class="focal-point-marker" style="left: ${focalX * 100}%; top: ${focalY * 100}%"></div>` +
-    `<input type="hidden" name="${escapeHtml(f.name)}_focalX" value="${focalX}">` +
-    `<input type="hidden" name="${escapeHtml(f.name)}_focalY" value="${focalY}">` +
+    `<input type="hidden" name="${escapeHtml(f.name)}_focalX" value="${escapeHtml(String(focalX))}">` +
+    `<input type="hidden" name="${escapeHtml(f.name)}_focalY" value="${escapeHtml(String(focalY))}">` +
     '</div>'
 }
 
@@ -131,7 +168,7 @@ function renderVariantThumbnails (sizes: Record<string, SizeVariant>): string {
   const thumbs = Object.entries(sizes).map(([name, meta]) =>
     '<div class="variant-thumb">' +
     `<img src="/media/${escapeHtml(meta.filename)}" alt="${escapeHtml(name)}" width="80">` +
-    `<span class="variant-label">${escapeHtml(name)} (${meta.width}\u00d7${meta.height})</span>` +
+    `<span class="variant-label">${escapeHtml(name)} (${escapeHtml(String(meta.width))}\u00d7${escapeHtml(String(meta.height))})</span>` +
     '</div>'
   ).join('')
   return `<div class="variant-thumbnails">${thumbs}</div>`
@@ -153,12 +190,14 @@ function renderMediaPreview (f: FieldConfig, value: string, uploadContext?: Uplo
 }
 
 function renderMediaUpload (f: FieldConfig, value: string, uploadContext?: UploadContext): string {
-  const req = f.required ? ' required' : ''
+  // The file input only feeds the hidden id; once there is an id, no new file is needed.
+  const req = f.required && value === '' ? ' required' : ''
   const preview = renderMediaPreview(f, value, uploadContext)
   const variantThumbs = uploadContext?.sizes
     ? renderVariantThumbnails(uploadContext.sizes)
     : ''
-  const dropZone = `<div class="media-drop-zone" data-upload-endpoint="/media/upload" data-field="${escapeHtml(f.name)}">` +
+  const endpoint = `/media/upload?collection=${encodeURIComponent(f.type === 'media' ? f.relationTo : '')}`
+  const dropZone = `<div class="media-drop-zone" data-upload-endpoint="${escapeHtml(endpoint)}" data-field="${escapeHtml(f.name)}">` +
     `<input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}">` +
     `<input type="file" class="form-input" accept="image/*,video/*,audio/*,application/pdf"${req}>` +
     '<p class="drop-zone-text">Drop file here or click to upload</p>' +
@@ -191,19 +230,55 @@ function renderColorInput (f: FieldConfig, value: string): string {
   return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input class="form-input" type="color" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"${req}></label>`
 }
 
+function parseMultiselectValue (value: string): readonly string[] {
+  if (!value) return []
+  if (!value.startsWith('[')) return value.split(',')
+  const result = safeJsonParseValue(value)
+  if (result.isErr() || !Array.isArray(result.value)) return []
+  return result.value.map(v => String(v))
+}
+
+// The empty hidden input goes first so a post with nothing selected still names the field.
 function renderMultiselect (f: FieldConfig, value: string): string {
-  const selected = value ? value.split(',') : []
+  const selected = parseMultiselectValue(value)
   const options = 'options' in f
     ? f.options.map(o => {
       const sel = selected.includes(o.value) ? ' selected' : ''
       return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
     }).join('')
     : ''
-  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><select class="form-select" name="${escapeHtml(f.name)}" multiple>${options}</select></label>`
+  // As in a select: a stored value no longer among the options stays selected, so a save is
+  // refused with the field's name instead of quietly dropping it
+  const known = new Set('options' in f ? f.options.map(o => o.value) : [])
+  const stale = selected.filter(v => known.size > 0 && !known.has(v))
+    .map(v => `<option value="${escapeHtml(v)}" selected>${escapeHtml(v)} (not an option)</option>`).join('')
+  return `<label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span><input type="hidden" name="${escapeHtml(f.name)}" value=""><select class="form-select" name="${escapeHtml(f.name)}" multiple>${stale}${options}</select></label>`
+}
+
+const ARRAY_INDEX_PLACEHOLDER = '__index__'
+
+function parseArrayRows (value: string): Array<{ readonly [key: string]: unknown }> {
+  if (!value) return []
+  const result = safeJsonParseValue(value)
+  if (result.isErr() || !Array.isArray(result.value)) return []
+  return result.value.filter((row): row is { [key: string]: unknown } => row !== null && typeof row === 'object')
+}
+
+// Row inputs are named under the array field so they never post as collection fields; the
+// hidden JSON input is what saves, and array-field-client rewrites it on every edit.
+function renderArrayRow (f: FieldConfig, index: string, row: { readonly [key: string]: unknown }): string {
+  const children = 'fields' in f ? f.fields : []
+  const inputs = children.map(child =>
+    renderFieldInput({ ...child, name: `${f.name}[${index}][${child.name}]` }, toFormValue(row[child.name]))
+  ).join('')
+  return `<fieldset class="array-row" data-array-index="${escapeHtml(index)}">${inputs}<button type="button" class="array-remove">Remove</button></fieldset>`
 }
 
 function renderArrayField (f: FieldConfig, value: string): string {
-  return `<div class="array-field"><label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span></label><input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"><div class="array-rows" data-field="${escapeHtml(f.name)}"></div><button type="button" class="array-add" data-field="${escapeHtml(f.name)}">+ Add row</button></div>`
+  const rows = parseArrayRows(value).map((row, i) => renderArrayRow(f, String(i), row)).join('')
+  // A <template> is not part of the form, so the blank row is neither posted nor validated
+  const blank = renderArrayRow(f, ARRAY_INDEX_PLACEHOLDER, {})
+  return `<div class="array-field" data-field="${escapeHtml(f.name)}"><label class="form-field"><span>${escapeHtml(f.label ?? f.name)}</span></label><input type="hidden" name="${escapeHtml(f.name)}" value="${escapeHtml(value)}"><div class="array-rows" data-field="${escapeHtml(f.name)}">${rows}</div><template class="array-row-template">${blank}</template><button type="button" class="array-add" data-field="${escapeHtml(f.name)}">+ Add row</button></div>`
 }
 
 interface BlockValue {
@@ -232,9 +307,11 @@ function renderBlocksField (f: FieldConfig, value: string): string {
     const def = blockDefs.find(b => b.slug === block.blockType)
     if (!def) return ''
     const legend = def.labels?.singular ?? def.slug
+    // Named under the blocks field so they never post as a collection field; the hidden
+    // JSON input is what saves, and blocks-client keys it by the last name segment.
     const fieldInputs = def.fields.map(child => {
       const childVal = block[child.name] ?? ''
-      return renderFieldInput(child, childVal)
+      return renderFieldInput({ ...child, name: `${f.name}[${i}][${child.name}]` }, childVal)
     }).join('\n')
     return '<fieldset class="blocks-item" data-block-index="' + i + '" data-block-type="' + escapeHtml(block.blockType ?? '') + '"><legend>' + escapeHtml(legend) + '</legend>' + fieldInputs + '<button type="button" class="blocks-remove">Remove</button></fieldset>'
   }).join('\n')
@@ -277,7 +354,7 @@ export function renderFieldInput (f: FieldConfig, value: string, context?: Relat
   if (!renderer) return `<p>Unsupported field type: ${escapeHtml(f.type)}</p>`
   if (f.type === 'relation') return renderRelation(f, value, context)
   if (f.type === 'media') return renderMediaUpload(f, value, uploadContext)
-  if (f.type === 'group') return renderGroup(f, value, formData)
+  if (f.type === 'group') return renderGroup(f, value)
   if (f.type === 'tabs') return renderTabs(f, value, formData)
   if (f.type === 'row') return renderRow(f, value, formData)
   if (f.type === 'collapsible') return renderCollapsible(f, value, formData)

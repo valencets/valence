@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+
 export interface ConfigTemplateOptions {
   readonly dbName: string
   readonly dbUser: string
@@ -53,6 +55,11 @@ export default defineConfig({
     ${learnComment('Posts: uses richtext for the body and a boolean toggle for publish status.')}collection({
       slug: 'posts',
       labels: { singular: 'Post', plural: 'Posts' },
+      // Anyone may read published posts over /api/posts (the public pages
+      // fetch them); writing still needs a signed-in user.
+      access: {
+        read: () => ({ and: [{ field: 'published', operator: 'equals', value: true }] })
+      },
       fields: [
         field.text({ name: 'title', required: true }),
         field.slug({ name: 'slug', required: true, unique: true, slugFrom: 'title' }),
@@ -91,11 +98,8 @@ export default defineConfig({
 `
 }
 
+// CMS_SECRET keys the HMAC on anonymous store sessions; Math.random is
+// predictable, so the secret comes from the CSPRNG.
 export function generateSecret (): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
-  let result = ''
-  for (let i = 0; i < 32; i++) {
-    result += chars[Math.floor(Math.random() * chars.length)]
-  }
-  return result
+  return randomBytes(32).toString('hex')
 }

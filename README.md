@@ -41,7 +41,13 @@ import { defineConfig, collection, field } from '@valencets/valence'
 import { field as storeField } from '@valencets/store'
 
 export default defineConfig({
-  db: { /* postgres connection */ },
+  db: {
+    host: process.env.DB_HOST ?? 'localhost',
+    port: Number(process.env.DB_PORT ?? 5432),
+    database: process.env.DB_NAME ?? 'mysite',
+    username: process.env.DB_USER ?? 'postgres',
+    password: process.env.DB_PASSWORD ?? 'postgres'
+  },
   server: { port: 3000 },
 
   collections: [
@@ -82,28 +88,38 @@ export default defineConfig({
     collection: 'posts',
     type: 'detail',
     loader: async ({ params, pool }) => {
-      const post = await pool`SELECT * FROM posts WHERE slug = ${params.slug}`
-      return { data: { post: post[0] } }
+      const post = await pool.sql`SELECT * FROM posts WHERE slug = ${params.slug ?? ''}`
+      return { data: { post: post[0] ?? null } }
     }
   }],
 
   admin: { pathPrefix: '/admin', requireAuth: true },
-  graphql: true,
   telemetry: { enabled: true, endpoint: '/api/telemetry', siteId: 'mysite' }
 })
 ```
 
-That one file yields: `posts` and `users` tables with migrations, a server-rendered admin panel with drafts, revision history, and Argon2id session auth, a REST API at `/api/posts`, a GraphQL endpoint, typed routes with loaders and actions, generated entity interfaces and API clients, a live `cart` shared across the visitor's tabs and server restarts, and first-party analytics running entirely in your Postgres.
+That one file yields: `posts` and `users` tables with migrations, a server-rendered admin panel with drafts, revision history, and Argon2id session auth, a REST API at `/api/posts`, typed routes with loaders and actions, generated entity interfaces and API clients, a live `cart` shared across the visitor's tabs and server restarts, and an analytics dashboard that reads first-party telemetry from your own Postgres. (`valence dev` and `valence start` do not yet mount the telemetry beacon endpoint or a GraphQL endpoint; see [Known gaps](docs/USING-VALENCE.md#known-gaps).)
 
 ## Quick start
 
+You need Node 22 or newer and a Postgres 16 server. No Postgres yet? Docker gives you one:
+
 ```bash
-npx @valencets/valence init my-site
-cd my-site
-pnpm dev
+docker run -d --name valence-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
 ```
 
-The wizard walks through database setup and options; it works identically in a terminal, a heredoc, or CI. Pass `--yes` for defaults, with granular `--no-install`, `--no-db`, `--no-migrate`, `--no-seed`, `--no-git` skips. Open `http://localhost:3000/admin` to sign in.
+Then:
+
+```bash
+npx @valencets/valence init my-site   # asks for database details; Enter keeps each default
+cd my-site
+npm run user:create                   # your admin login: email, password (hidden), name
+npm run dev
+```
+
+Open `http://localhost:3000` for the site and `http://localhost:3000/admin` to sign in with the user you just created. Init creates two databases, `my_site` for production and `my_site_dev` for `npm run dev`, migrates both and adds a welcome post. It installs with whichever package manager ran it (`pnpm dlx` gives you pnpm) and its closing message says which commands to run. Pass `--yes` for defaults, with granular `--no-install`, `--no-db`, `--no-migrate`, `--no-seed`, `--no-git` skips; `valence init --help` lists them. It works the same in a terminal, a heredoc, or CI.
+
+Next: [Using Valence](docs/USING-VALENCE.md) covers databases, users, dev versus production, and deploying.
 
 ## State without a framework
 
@@ -136,13 +152,13 @@ Pages bind to stores declaratively — the store is named once on a container an
 
 **Admin panel** — server-rendered at `/admin`: Tiptap rich text, draft versioning with diff view, autosave, live preview, bulk operations, Sharp image processing. CSRF-protected forms, Argon2id sessions.
 
-**API layer** — REST with Zod validation and collection-level `access` control, auto-generated GraphQL, a Local API sharing the same validation and hooks, and Postgres full-text search.
+**API layer** — REST with Zod validation and collection-level `access` control, a GraphQL schema generated from collections (`@valencets/graphql`, not yet mounted by the CLI), a Local API sharing the same validation and hooks, and Postgres full-text search.
 
 **Routing** — `src/pages/` file routing, loaders and actions, an `onServer` escape hatch for custom endpoints and WebSockets, view transitions.
 
 **Frontend** — 23 dependency-free, ARIA-compliant Web Components with OKLCH design tokens and light/dark theming (`<html data-theme="dark">`); a signals package with two-way DOM bindings that work on native inputs and ValElements alike; typed entity clients and store modules regenerated on every config change.
 
-**Telemetry** — first-party analytics in your own Postgres. `data-telemetry-*` attributes, a pre-allocated ring buffer on the client, `sendBeacon` flushes, daily aggregation. No third-party scripts, ever.
+**Telemetry** — first-party analytics in your own Postgres. `data-telemetry-*` attributes, a pre-allocated ring buffer on the client, `sendBeacon` flushes, daily aggregation. No third-party scripts, ever. The client engine (`@valencets/core`) and the ingestion handler (`@valencets/telemetry`) exist; `valence dev`/`start` do not wire them into pages yet.
 
 **Security** — Argon2id, CSRF double-submit, `httpOnly`/`Secure`/`SameSite` sessions, HMAC-signed anonymous store sessions, path-traversal protection, parameterized SQL everywhere, CodeQL and Socket audits in CI.
 
@@ -177,12 +193,14 @@ These constraints aren't ceremony. They're the reason a one-person team can hold
 
 ## Documentation
 
-- [Getting Started](docs/GETTING-STARTED.md)
+- [Using Valence](docs/USING-VALENCE.md) — building an app: databases, users, dev and production, commands
+- [Getting Started](docs/GETTING-STARTED.md) — working on the framework itself
 - [Architecture](docs/ARCHITECTURE.md)
 - [Stores & shared state](docs/STORES.md)
 - [CMS Guide](packages/cms/docs/guide.md)
 - [Developer Guide](docs/DEVELOPER-GUIDE.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Changelog](CHANGELOG.md) — breaking changes and upgrade notes per package
 - [Agent guide](AGENTS.md) — orientation for coding agents (`packages/*/AGENTS.md` for per-package maps)
 
 ## Contributing

@@ -1,7 +1,7 @@
 import { createPool, closePool, loadMigrations, runMigrations } from '@valencets/db'
 import type { DbPool } from '@valencets/db'
 import { beforeAll, afterAll } from 'vitest'
-import { createAdminSql, getTestDbConfig, isTestPostgresRunning } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, isTestPostgresRunning, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 const TEST_DB = 'valence_integration_test'
 const CMS_MIGRATIONS_DIR = new URL('../../packages/cms/migrations', import.meta.url).pathname
@@ -92,9 +92,9 @@ beforeAll(async () => {
   await createTestDatabase()
   await migrateTestDatabase()
   setupDone = true
-}, 60_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await teardownTestDatabase()
   setupDone = false
-})
+}, DB_HOOK_TIMEOUT_MS)

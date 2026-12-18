@@ -248,7 +248,8 @@ describe('buildGeneratedRouteMap', () => {
     const map = buildGeneratedRouteMap(routes, '/nonexistent/project/dir')
     const handler = map.get('/posts')?.get('GET')
 
-    const req = makeReq({ headers: { 'x-valence-fragment': 'true' } })
+    // The client router (push-state, prefetch, islands, form-enhance) sends '1' (#380)
+    const req = makeReq({ headers: { 'x-valence-fragment': '1' } })
     const res = makeRes()
     await handler?.(req, res, {})
 

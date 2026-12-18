@@ -13,7 +13,7 @@ describe('generateZodSchema()', () => {
     expect(valid.success).toBe(true)
 
     const invalid = schema.safeParse({ title: '' })
-    expect(invalid.success).toBe(true) // empty string is valid text, required means "present"
+    expect(invalid.success).toBe(false) // a required text must not be blank
   })
 
   it('rejects missing required fields', () => {
@@ -55,6 +55,19 @@ describe('generateZodSchema()', () => {
     expect(schema.safeParse({ price: -1 }).success).toBe(false)
     expect(schema.safeParse({ price: 101 }).success).toBe(false)
     expect(schema.safeParse({ price: 'abc' }).success).toBe(false)
+  })
+
+  it('keeps a whole-number field inside the INTEGER range, localized or not', () => {
+    const plain = generateZodSchema([field.number({ name: 'rank' })])
+    expect(plain.safeParse({ rank: 2147483647 }).success).toBe(true)
+    expect(plain.safeParse({ rank: -2147483648 }).success).toBe(true)
+    expect(plain.safeParse({ rank: 2147483648 }).success).toBe(false)
+    expect(plain.safeParse({ rank: -2147483649 }).success).toBe(false)
+    const localized = generateLocalizedSchema([field.number({ name: 'rank', localized: true })])
+    expect(localized.safeParse({ rank: { en: 3000000000 } }).success).toBe(false)
+    expect(localized.safeParse({ rank: { en: 7 } }).success).toBe(true)
+    const decimals = generateZodSchema([field.number({ name: 'price', hasDecimals: true })])
+    expect(decimals.safeParse({ price: 3000000000.5 }).success).toBe(true)
   })
 
   it('validates boolean fields', () => {
@@ -109,6 +122,42 @@ describe('generateZodSchema()', () => {
 
     expect(schema.safeParse({ publishedAt: '2026-03-18T00:00:00Z' }).success).toBe(true)
     expect(schema.safeParse({ publishedAt: 123 }).success).toBe(false)
+  })
+
+  it('refuses a date that is not on the calendar and accepts every ISO zone form Postgres reads', () => {
+    const schema = generateZodSchema([field.date({ name: 'at', required: true })])
+    const accepts = (at: string): boolean => schema.safeParse({ at }).success
+    for (const at of ['2024-02-29', '2027-01-31', '2027-12-31T23:59:59.999Z', '2027-01-31T10:00:00+05', '2027-01-31T10:00:00+05:30', '2027-01-31T10:00:00-0800', '2027-01-31 10:00']) {
+      expect(accepts(at), at).toBe(true)
+    }
+    for (const at of ['2024-02-30', '2023-02-29', '2027-04-31', '2027-13-01', '2027-00-10', '2027-01-00', '0000-01-01', '2027-01-31T24:00', '2027-01-31T10:60', '2027-01-31T10:00:61', '2027-01-31T10:00+16']) {
+      expect(accepts(at), at).toBe(false)
+    }
+  })
+
+  it('spells an hour-only zone as +05:00 so the write can read it, and leaves other dates as sent', () => {
+    const schema = generateZodSchema([field.date({ name: 'at', required: true })])
+    const out = (at: string): unknown => {
+      const result = schema.safeParse({ at })
+      return result.success ? result.data.at : undefined
+    }
+    expect(out('2027-01-31T10:00:00+05')).toBe('2027-01-31T10:00:00+05:00')
+    expect(out('2027-01-31T10:00-03')).toBe('2027-01-31T10:00-03:00')
+    expect(out('2027-01-31')).toBe('2027-01-31')
+    expect(out('2027-01-31T10:00:00+05:30')).toBe('2027-01-31T10:00:00+05:30')
+    expect(out('2027-01-31T10:00:00Z')).toBe('2027-01-31T10:00:00Z')
+  })
+
+  // Without a zone the write read it in the server's zone; the admin and publish_at mean UTC
+  it('reads a date and time with no zone as UTC', () => {
+    const schema = generateZodSchema([field.date({ name: 'at', required: true })])
+    const out = (at: string): unknown => {
+      const result = schema.safeParse({ at })
+      return result.success ? result.data.at : undefined
+    }
+    expect(out('2027-01-31T10:00')).toBe('2027-01-31T10:00Z')
+    expect(out('2027-01-31T10:00:30.25')).toBe('2027-01-31T10:00:30.25Z')
+    expect(out('2027-01-31 10:00')).toBe('2027-01-31T10:00Z')
   })
 
   it('validates slug fields as strings', () => {
@@ -181,6 +230,40 @@ describe('generateZodSchema()', () => {
   })
 })
 
+// null on an optional boolean means "no value", as on the other optional fields
+describe('optional boolean: null is no value', () => {
+  it('accepts null on an optional boolean and keeps it null', () => {
+    const result = generateZodSchema([field.boolean({ name: 'featured', defaultValue: true })]).safeParse({ featured: null })
+    expect(result.success).toBe(true)
+    expect(result.data).toEqual({ featured: null })
+  })
+
+  it('still refuses null on a required boolean', () => {
+    expect(generateZodSchema([field.boolean({ name: 'featured', required: true })]).safeParse({ featured: null }).success).toBe(false)
+  })
+})
+
+// A cleared editor posts its empty document, never ''
+describe('required richtext: an empty editor document is blank', () => {
+  const schema = generateZodSchema([field.richtext({ name: 'body', required: true })])
+
+  it.each(['<p></p>', '<p><br></p>', '<p> &nbsp; </p>', '<h2></h2><p></p>', ''])('refuses %j with "Required"', (body) => {
+    const result = schema.safeParse({ body })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.message).toBe('Required')
+  })
+
+  it.each(['<p>Hi</p>', '<p><img src="/a.png" alt=""></p>', '<hr>', '<p>&amp;</p>'])('accepts %j', (body) => {
+    expect(schema.safeParse({ body }).success).toBe(true)
+  })
+
+  it('leaves an empty document on an optional richtext alone', () => {
+    const optional = generateZodSchema([field.richtext({ name: 'body' })])
+    const result = optional.safeParse({ body: '<p></p>' })
+    expect(result.success && result.data.body).toBe('<p></p>')
+  })
+})
+
 describe('generatePartialSchema()', () => {
   it('makes all fields optional for partial updates', () => {
     const fields: readonly FieldConfig[] = [
@@ -206,7 +289,7 @@ describe('generatePartialSchema()', () => {
 })
 
 describe('UUID field empty string handling', () => {
-  it('accepts empty string for optional relation field (converts to undefined)', () => {
+  it('accepts empty string for optional relation field (converts to null)', () => {
     const fields: readonly FieldConfig[] = [
       field.relation({ name: 'category', relationTo: 'categories' })
     ]
@@ -224,7 +307,7 @@ describe('UUID field empty string handling', () => {
     expect(result.success).toBe(false)
   })
 
-  it('accepts empty string for optional media field (converts to undefined)', () => {
+  it('accepts empty string for optional media field (converts to null)', () => {
     const fields: readonly FieldConfig[] = [
       field.media({ name: 'image', relationTo: 'media' })
     ]
@@ -461,7 +544,7 @@ describe('generateConditionalPartialSchema()', () => {
 })
 
 describe('Email field empty string handling', () => {
-  it('accepts empty string for optional email field (converts to undefined)', () => {
+  it('accepts empty string for optional email field (converts to null)', () => {
     const fields: readonly FieldConfig[] = [
       field.email({ name: 'contact' })
     ]

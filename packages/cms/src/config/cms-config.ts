@@ -15,11 +15,10 @@ import { createRestRoutes } from '../api/rest-api.js'
 import { createAdminRoutes } from '../admin/admin-routes.js'
 import { injectAuthFields, isAuthEnabled } from '../auth/auth-config.js'
 import { createAuthRoutes } from '../auth/auth-routes.js'
-import { isUploadEnabled } from '../media/media-config.js'
+import { isUploadEnabled, injectMediaFields } from '../media/media-config.js'
 import { createServeHandler } from '../media/serve-handler.js'
-import { createUploadHandler } from '../media/upload-handler.js'
-import { parseCookie } from '../auth/cookie.js'
-import { validateSession } from '../auth/session.js'
+import { createMediaUploadRoute } from '../media/upload-route.js'
+import { createLocalStorage } from '../media/storage-adapter.js'
 import { generateOpenApiSpec } from '../api/openapi.js'
 
 export interface LocaleConfig {
@@ -30,6 +29,7 @@ export interface LocaleConfig {
 export interface LocalizationConfig {
   readonly defaultLocale: string
   readonly locales: readonly LocaleConfig[]
+  /** Left out or true: a read in a locale with no value gets the default locale's value. False: it gets null. The admin always falls back, so editors can find untranslated rows. */
   readonly fallback?: boolean | undefined
 }
 
@@ -56,6 +56,8 @@ export interface CmsInstance {
   readonly restRoutes: Map<string, RestRouteEntry>
   readonly adminRoutes: Map<string, RestRouteEntry>
   readonly pluginHooks: readonly PluginHooks[]
+  /** The `localization` this instance was built with (after plugins), for APIs mounted beside it that must check a locale. */
+  readonly localization?: LocalizationConfig | undefined
 }
 
 export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError> {
@@ -82,7 +84,7 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
   const globals = createGlobalRegistry()
 
   for (const col of config.collections) {
-    const prepared = injectAuthFields(col)
+    const prepared = injectMediaFields(injectAuthFields(col))
     const result = collections.register(prepared)
     if (result.isErr()) return err(result.error)
   }
@@ -94,9 +96,9 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
     }
   }
 
-  const api = createLocalApi(config.db, collections, globals, config.localization?.defaultLocale)
+  const api = createLocalApi(config.db, collections, globals, config.localization?.defaultLocale, { fallback: config.localization?.fallback, locales: config.localization?.locales.map(l => l.code) })
   const restRoutes = createRestRoutes(config.db, collections, globals, config.localization)
-  const adminRoutes = createAdminRoutes(config.db, collections, { requireAuth: config.requireAuth, telemetryPool: config.telemetryPool, telemetrySiteId: config.telemetrySiteId, sessionMaxAge: config.sessionMaxAge, headTags: config.headTags })
+  const adminRoutes = createAdminRoutes(config.db, collections, { requireAuth: config.requireAuth, telemetryPool: config.telemetryPool, telemetrySiteId: config.telemetrySiteId, sessionMaxAge: config.sessionMaxAge, headTags: config.headTags, localization: config.localization })
 
   const hasAuthCollection = config.collections.some(c => isAuthEnabled(c))
   if (hasAuthCollection) {
@@ -109,28 +111,17 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
   if (config.uploadDir) {
     const hasUploadCollection = config.collections.some(c => isUploadEnabled(c))
     if (hasUploadCollection) {
-      const uploadHandler = createUploadHandler(config.uploadDir)
       const serveHandler = createServeHandler(config.uploadDir)
-
-      // Upload requires a valid session — only authenticated users may upload files
-      restRoutes.set('/media/upload', {
-        POST: async (req, res) => {
-          const cookieHeader = req.headers.cookie ?? ''
-          const sessionId = parseCookie(cookieHeader, 'cms_session')
-          if (!sessionId) {
-            res.writeHead(401, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ error: 'Unauthorized' }))
-            return
-          }
-          const sessionResult = await validateSession(sessionId, config.db)
-          if (sessionResult.isErr()) {
-            res.writeHead(401, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ error: 'Unauthorized' }))
-            return
-          }
-          await uploadHandler(req, res)
-        }
+      const uploadRoute = createMediaUploadRoute({
+        pool: config.db,
+        collections,
+        api,
+        uploadDir: config.uploadDir,
+        storage: createLocalStorage(config.uploadDir)
       })
+
+      // Upload requires a valid session: only signed-in users may upload files
+      restRoutes.set('/media/upload', { POST: async (req, res) => { await uploadRoute(req, res) } })
 
       // Serve is public — media files are embedded in public-facing pages and must be
       // accessible without authentication (e.g. <img> tags, og:image meta, PDF downloads).
@@ -155,6 +146,7 @@ export function buildCms (inputConfig: CmsConfig): Result<CmsInstance, CmsError>
     globals,
     restRoutes,
     adminRoutes,
-    pluginHooks
+    pluginHooks,
+    localization: config.localization
   })
 }

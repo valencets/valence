@@ -72,9 +72,10 @@ describe('renderAdminLayout() with toast', () => {
       collections: [col]
     })
     expect(html).not.toContain('class="toast')
-    // Only the admin-client script tag should be present (no toast inline script)
+    // Only the admin-client module tag and its load-failure fallback; no toast script
     const scriptTags = html.match(/<script/g) ?? []
-    expect(scriptTags.length).toBe(1)
+    expect(scriptTags.length).toBe(2)
+    expect(html).not.toContain('toast-dismiss')
   })
 
   it('links to external admin.css for component styles', () => {

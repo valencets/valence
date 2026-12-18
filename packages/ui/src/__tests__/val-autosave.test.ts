@@ -212,6 +212,58 @@ describe('ValAutosave', () => {
     })
   })
 
+  // The server says why it refused a save (409: autosave is off for published
+  // documents); "Save failed" alone left the editor guessing before leaving the page.
+  describe('error reason', () => {
+    async function failWith (response: unknown): Promise<HTMLElement> {
+      vi.useFakeTimers()
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+      const el = create({ endpoint: '/api/save', 'debounce-ms': '50' })
+      form.dispatchEvent(new Event('input', { bubbles: true }))
+      vi.advanceTimersByTime(50)
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(0)
+      vi.useRealTimers()
+      return el.shadowRoot!.querySelector('.status') as HTMLElement
+    }
+
+    it('shows the server\'s reason on a refused save', async () => {
+      const status = await failWith({
+        ok: false,
+        status: 409,
+        json: () => Promise.resolve({ success: false, error: 'Autosave is off for published documents' })
+      })
+
+      expect(status.textContent).toBe('Save failed: Autosave is off for published documents')
+    })
+
+    it('shows the reason when the server answers 200 with success false', async () => {
+      const status = await failWith({
+        ok: true,
+        json: () => Promise.resolve({ success: false, error: 'Column missing' })
+      })
+
+      expect(status.textContent).toBe('Save failed: Column missing')
+    })
+
+    it('says only "Save failed" when the refusal has no readable body', async () => {
+      const status = await failWith({ ok: false, status: 502, json: () => Promise.reject(new Error('not json')) })
+
+      expect(status.textContent).toBe('Save failed')
+    })
+
+    // A field that does not validate yet keeps its stored value; the server lists it
+    it('names the fields a save left as stored', async () => {
+      const status = await failWith({
+        ok: true,
+        json: () => Promise.resolve({ success: true, savedAt: '2026-01-01T12:00:00Z', unsaved: ['title: Required', 'body: Required'] })
+      })
+
+      expect(status.textContent).toMatch(/^Saved at .+; not saved: title: Required; body: Required$/)
+    })
+  })
+
   describe('telemetry', () => {
     it('emits val:interaction on state change', () => {
       const el = create({ endpoint: '/api/save' })

@@ -1,4 +1,4 @@
-export { isUploadEnabled, getMediaFields, getMimeType, getUploadConfig } from './media-config.js'
+export { isUploadEnabled, getMediaFields, injectMediaFields, getMimeType, getUploadConfig } from './media-config.js'
 export type { ImageSize, UploadConfig } from './media-config.js'
 export { createServeHandler, buildMediaUrl } from './serve-handler.js'
 export { createUploadHandler } from './upload-handler.js'

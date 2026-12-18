@@ -2,6 +2,7 @@ import type { CollectionRegistry } from '../schema/registry.js'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { FieldConfig } from '../schema/field-types.js'
 import { flattenFields } from '../schema/field-utils.js'
+import { fieldDefault } from '../schema/field-defaults.js'
 
 interface SchemaRef {
   readonly $ref: string
@@ -13,9 +14,10 @@ interface JsonSchemaProperty {
   readonly description?: string
   readonly items?: JsonSchemaProperty | SchemaRef
   readonly properties?: Record<string, JsonSchemaProperty | SchemaRef>
-  readonly enum?: readonly string[]
+  readonly enum?: ReadonlyArray<string | null>
   readonly additionalProperties?: boolean
   readonly nullable?: boolean
+  readonly default?: string | number | boolean
 }
 
 interface OpenApiSchema {
@@ -107,7 +109,18 @@ const FIELD_TYPE_MAP: Record<string, JsonSchemaProperty> = {
   group: { type: 'object' }
 }
 
+// Optional fields whose REST value may be null: '', spaces and null are read as "no value"
+// and stored and returned as null (validation/zod-generator.ts, CLEARS_TO_NULL, number, boolean)
+const NULLABLE_WHEN_OPTIONAL: ReadonlySet<string> = new Set(['number', 'boolean', 'date', 'select', 'relation', 'media', 'email', 'url', 'color', 'json'])
+
 function fieldToJsonSchema (f: FieldConfig): JsonSchemaProperty {
+  const prop = fieldTypeSchema(f)
+  if (f.required === true || !NULLABLE_WHEN_OPTIONAL.has(f.type)) return prop
+  // OpenAPI 3.0.3: nullable does not widen an enum, so a select's enum must list null itself
+  return prop.enum === undefined ? { ...prop, nullable: true } : { ...prop, enum: [...prop.enum, null], nullable: true }
+}
+
+function fieldTypeSchema (f: FieldConfig): JsonSchemaProperty {
   const base = FIELD_TYPE_MAP[f.type]
   if (base !== undefined) {
     const prop = { ...base }
@@ -205,8 +218,10 @@ function buildInputSchema (config: CollectionConfig): OpenApiSchema {
   const required: string[] = []
 
   for (const f of flat) {
-    properties[f.name] = fieldToJsonSchema(f)
-    if (f.required === true) {
+    const fallback = fieldDefault(f)
+    properties[f.name] = fallback === undefined ? fieldToJsonSchema(f) : { ...fieldToJsonSchema(f), default: fallback }
+    // A create may leave out a field with a default: the server fills it
+    if (f.required === true && fallback === undefined) {
       required.push(f.name)
     }
   }

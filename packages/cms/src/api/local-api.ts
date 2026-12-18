@@ -4,15 +4,25 @@ import type { CollectionRegistry, GlobalRegistry } from '../schema/registry.js'
 import type { CmsError } from '../schema/types.js'
 import type { DocumentRow, DocumentData } from '../db/query-builder.js'
 import type { PaginatedResult, SqlValue, WhereClause } from '../db/query-types.js'
-import type { HookFunction } from '../hooks/hook-types.js'
+import type { HookArgs, HookData, HookDb, HookFunction } from '../hooks/hook-types.js'
+import type { CollectionConfig } from '../schema/collection.js'
+import type { QueryBuilderFactory } from '../db/query-builder.js'
 import type { FieldConfig } from '../schema/field-types.js'
 import type { AccessArgs } from '../access/access-types.js'
 import { createQueryBuilder } from '../db/query-builder.js'
 import { CmsErrorCode, StatusCode } from '../schema/types.js'
-import { isValidIdentifier } from '../db/sql-sanitize.js'
+import { flattenFields } from '../schema/field-utils.js'
+import { applyFieldDefaults, fieldDefault } from '../schema/field-defaults.js'
+import { getValidFieldNames, isAllowedField, isValidIdentifier } from '../db/sql-sanitize.js'
 import { safeQuery } from '../db/safe-query.js'
 import { runHooks } from '../hooks/hook-runner.js'
 import { runFieldHooks } from '../hooks/field-hook-runner.js'
+import { runBeforeValidate } from '../hooks/before-validate.js'
+import { validateDocument } from '../validation/validate-document.js'
+import type { ValidationMode } from '../validation/validate-document.js'
+
+// An UPDATE must set something; this sets nothing and still returns the row
+const NO_OP_SET = '"id" = "id"'
 
 export interface FindArgs {
   readonly collection: string
@@ -32,6 +42,10 @@ interface FindByIDArgs {
   readonly collection: string
   readonly id: string
   readonly whereClause?: WhereClause | undefined
+  /** Also match drafts on versioned collections (admin lookups). Public reads leave this off. */
+  readonly includeDrafts?: boolean | undefined
+  /** Read localized fields in this locale, falling back to the default locale unless `localization.fallback` is false. */
+  readonly locale?: string | undefined
 }
 
 interface CreateArgs {
@@ -39,6 +53,10 @@ interface CreateArgs {
   readonly data: DocumentData
   readonly draft?: boolean | undefined
   readonly locale?: string | undefined
+  /** The caller already ran the collection's `beforeValidate` hooks on `data` (the REST API and the admin do, before they validate). */
+  readonly skipBeforeValidate?: boolean | undefined
+  /** The caller already checked `data` against the collection's fields (the REST API and the admin do, with the same schemas). */
+  readonly skipValidation?: boolean | undefined
 }
 
 interface UpdateArgs {
@@ -48,6 +66,10 @@ interface UpdateArgs {
   readonly publish?: boolean | undefined
   readonly draft?: boolean | undefined
   readonly locale?: string | undefined
+  /** The caller already ran the collection's `beforeValidate` hooks on `data` (the REST API and the admin do, before they validate). */
+  readonly skipBeforeValidate?: boolean | undefined
+  /** The caller already checked `data` against the collection's fields (the REST API and the admin do, with the same schemas). */
+  readonly skipValidation?: boolean | undefined
 }
 
 interface DeleteArgs {
@@ -115,6 +137,47 @@ function executeWithHooks (
   return beforeResult.andThen((result) => runAfterHooks(afterHooks, result, id, collectionSlug))
 }
 
+function runHookList (
+  hooks: readonly HookFunction[] | undefined,
+  args: HookArgs
+): ResultAsync<HookData, CmsError> {
+  return hooks && hooks.length > 0 ? runHooks(hooks, args) : okAsync(args.data)
+}
+
+interface WriteHookContext {
+  readonly col: CollectionConfig
+  readonly id: string | undefined
+  readonly db?: HookDb | undefined
+}
+
+// The collection, then its fields, so a field hook has the last word on its own value.
+function runBeforeChange (ctx: WriteHookContext, data: HookData): ResultAsync<HookData, CmsError> {
+  return runHookList(ctx.col.hooks?.beforeChange, { data, id: ctx.id, collection: ctx.col.slug, db: ctx.db })
+    .andThen((colData) => runFieldHooks('beforeChange', ctx.col.fields, colData, ctx.id, ctx.col.slug, ctx.db))
+}
+
+// Mirrors runBeforeChange: fields, then the collection. What the last hook returns is what the caller gets.
+function runAfterChange (ctx: WriteHookContext, row: DocumentRow, id: string): ResultAsync<DocumentRow, CmsError> {
+  return runFieldHooks('afterChange', ctx.col.fields, row, id, ctx.col.slug, ctx.db)
+    .andThen((fieldRow) => runHookList(ctx.col.hooks?.afterChange, { data: fieldRow, id, collection: ctx.col.slug, db: ctx.db }))
+    .map((finalRow) => finalRow as DocumentRow)
+}
+
+// First key of the two-key advisory locks taken by HookDb.lock; the second is the collection's hash
+const HOOK_LOCK_CLASS = 726152
+
+function createHookDb (qb: QueryBuilderFactory, txPool: DbPool): HookDb {
+  return {
+    lock: (collection) => safeQuery<unknown[]>(txPool, `SELECT 1 FROM pg_advisory_xact_lock(${HOOK_LOCK_CLASS}, hashtext($1))`, [collection])
+      .map(() => undefined),
+    findByID: (collection, id) => qb.query(collection).includeDrafts().where('id', id).first(),
+    find: (collection, where) => Object.entries(where)
+      .reduce((builder, [name, value]) => builder.where(name, value), qb.query(collection).includeDrafts())
+      .all(),
+    update: (collection, id, data) => qb.query(collection).includeDrafts().where('id', id).update(data as DocumentData)
+  }
+}
+
 function applyFieldAfterRead (
   fields: readonly FieldConfig[],
   rows: readonly DocumentRow[],
@@ -133,21 +196,43 @@ function applyFieldAfterRead (
   return result
 }
 
+// A value written with no locale that already names its locales ({ en: 'Hello', es: 'Hola' }):
+// a plain object whose keys are all configured locale codes. Anything else is one locale's value.
+function isLocaleValues (value: unknown, localeCodes: ReadonlySet<string> | undefined): boolean {
+  if (localeCodes === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return false
+  const keys = Object.keys(value)
+  return keys.length > 0 && keys.every(k => localeCodes.has(k))
+}
+
+// Localized fields whose value names its locales, so validation checks it locale by locale
+function localeValueNames (data: DocumentData, fields: readonly FieldConfig[], keepLocaleValues: ReadonlySet<string> | undefined): string[] {
+  if (keepLocaleValues === undefined) return []
+  const localizedNames = new Set(flattenFields(fields).filter(f => f.localized).map(f => f.name))
+  return Object.keys(data).filter(key => localizedNames.has(key) && isLocaleValues(data[key], keepLocaleValues))
+}
+
+/** `keepLocaleValues`: the configured locale codes, when no locale was asked for and a value
+ *  that already names its locales is stored as it is. */
 function wrapLocalizedFields (
   data: DocumentData,
   fields: readonly FieldConfig[],
-  locale: string
+  locale: string,
+  keepLocaleValues?: ReadonlySet<string>
 ): DocumentData {
-  const localizedNames = new Set(fields.filter(f => f.localized).map(f => f.name))
-  const wrapped: Record<string, SqlValue> = {}
+  const localizedNames = new Set(flattenFields(fields).filter(f => f.localized).map(f => f.name))
+  const wrapped: Record<string, SqlValue | { readonly [locale: string]: SqlValue }> = {}
   for (const [key, value] of Object.entries(data)) {
-    if (localizedNames.has(key) && value !== null && value !== undefined) {
-      wrapped[key] = JSON.stringify({ [locale]: value }) as SqlValue
+    if (localizedNames.has(key) && value !== null && value !== undefined && !isLocaleValues(value, keepLocaleValues)) {
+      // An object, not a JSON string: the driver serializes JSONB parameters itself, so a
+      // string would be stored as a JSON string and a later locale merge would make an array.
+      wrapped[key] = { [locale]: value }
     } else {
       wrapped[key] = value
     }
   }
-  return wrapped
+  return wrapped as DocumentData
 }
 
 function filterReadAccess (
@@ -177,7 +262,13 @@ function filterWriteAccess (
   for (const [key, value] of Object.entries(data)) {
     const fieldConfig = fields.find(f => f.name === key)
     const accessFn = operation === 'create' ? fieldConfig?.access?.create : fieldConfig?.access?.update
-    if (accessFn && !accessFn(context)) continue
+    if (accessFn && !accessFn(context)) {
+      // A create may not set this field, so it starts on its default rather than NULL;
+      // an update leaves the stored value alone
+      const fallback = operation === 'create' && fieldConfig !== undefined ? fieldDefault(fieldConfig) : undefined
+      if (fallback !== undefined) filtered[key] = fallback
+      continue
+    }
     filtered[key] = value
   }
   return filtered
@@ -185,12 +276,16 @@ function filterWriteAccess (
 
 function mergeLocalizedUpdate (
   pool: DbPool,
-  slug: string,
+  col: CollectionConfig,
   id: string,
   data: DocumentData,
-  localizedNames: ReadonlySet<string>,
-  locale: string
-): ResultAsync<DocumentRow, CmsError> {
+  locale: string,
+  keepLocaleValues?: ReadonlySet<string>
+): ResultAsync<DocumentRow | undefined, CmsError> {
+  const slug = col.slug
+  const localizedNames = new Set(flattenFields(col.fields).filter(f => f.localized).map(f => f.name))
+  // The same names the plain update allows, so an unknown field is refused here, not by Postgres
+  const allowedFields = getValidFieldNames(col)
   if (!isValidIdentifier(slug)) {
     return errAsync({ code: CmsErrorCode.INVALID_INPUT, message: `Invalid collection slug: ${slug}` })
   }
@@ -202,13 +297,19 @@ function mergeLocalizedUpdate (
   let paramIdx = 0
 
   for (const [key, value] of Object.entries(data)) {
-    if (!isValidIdentifier(key)) {
+    if (!isAllowedField(key, allowedFields)) {
       return errAsync({ code: CmsErrorCode.INVALID_INPUT, message: `Invalid field name: ${key}` })
     }
     paramIdx++
-    if (localizedNames.has(key)) {
-      setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || jsonb_build_object('${locale}', $${paramIdx}::text)::jsonb`)
-      params.push(value)
+    if (localizedNames.has(key) && isLocaleValues(value, keepLocaleValues)) {
+      // Merged locale by locale, so the locales the value does not name are kept
+      setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || $${paramIdx}::text::jsonb`)
+      params.push(JSON.stringify(value))
+    } else if (localizedNames.has(key)) {
+      // Sent as JSON text: bound as plain text, an array or object became "[object Object]"
+      // and a number or boolean a string
+      setClauses.push(`"${key}" = COALESCE("${key}", '{}'::jsonb) || jsonb_build_object('${locale}', $${paramIdx}::text::jsonb)`)
+      params.push(JSON.stringify(value ?? null))
     } else {
       setClauses.push(`"${key}" = $${paramIdx}`)
       params.push(value)
@@ -217,9 +318,27 @@ function mergeLocalizedUpdate (
 
   paramIdx++
   params.push(id)
-  const sql = `UPDATE "${slug}" SET ${setClauses.join(', ')} WHERE "id" = $${paramIdx} AND "deleted_at" IS NULL RETURNING *`
+  // Nothing to set: a no-op that still finds, locks and returns the row
+  const setSql = setClauses.length === 0 ? NO_OP_SET : setClauses.join(', ')
+  const sql = `UPDATE "${slug}" SET ${setSql} WHERE "id" = $${paramIdx} AND "deleted_at" IS NULL RETURNING *`
   return safeQuery<DocumentRow[]>(pool, sql, params)
-    .map(rows => rows[0] as DocumentRow)
+    .map(rows => rows[0] as DocumentRow | undefined)
+}
+
+function checkFields (
+  fields: readonly FieldConfig[],
+  data: DocumentData,
+  mode: ValidationMode,
+  keepLocaleValues: ReadonlySet<string> | undefined
+): ResultAsync<DocumentData, CmsError> {
+  const checked = validateDocument(fields, data, mode, localeValueNames(data, fields, keepLocaleValues))
+  return checked.isOk() ? okAsync(checked.value) : errAsync(checked.error)
+}
+
+// UPDATE ... RETURNING gives no row for an id that is gone; the after hooks would get undefined
+function foundRow (row: DocumentRow | undefined, collection: string, id: string): ResultAsync<DocumentRow, CmsError> {
+  if (row === undefined) return errAsync({ code: CmsErrorCode.NOT_FOUND, message: `${collection} ${id} not found` })
+  return okAsync(row)
 }
 
 /**
@@ -254,13 +373,30 @@ function mapTxError (e: unknown): CmsError {
   return { code: CmsErrorCode.INTERNAL, message: e instanceof Error ? e.message : 'Transaction failed' }
 }
 
+/**
+ * `options.fallback` (default true, from `localization.fallback`): a localized read in a
+ * locale with no value gets the default locale's value; false gets null.
+ *
+ * With a `defaultLocale`, a create or update that names no locale writes localized fields in
+ * the default locale. A value that already names its locales (`{ en: 'Hello', es: 'Hola' }`,
+ * keys from `options.locales`, default just `defaultLocale`) is stored as it is on create and
+ * merged into the stored locales on update.
+ */
 export function createLocalApi (
   pool: DbPool,
   collections: CollectionRegistry,
   globals: GlobalRegistry,
-  defaultLocale?: string
+  defaultLocale?: string,
+  options?: { readonly fallback?: boolean | undefined, readonly locales?: readonly string[] | undefined }
 ): LocalApi {
-  const qb = createQueryBuilder(pool, collections, defaultLocale)
+  const readOptions = { fallback: options?.fallback }
+  const localeCodes: ReadonlySet<string> | undefined = defaultLocale === undefined
+    ? undefined
+    : new Set(options?.locales ?? [defaultLocale])
+  const qb = createQueryBuilder(pool, collections, defaultLocale, readOptions)
+  // Without localization a field marked localized keeps a plain column: a locale there would
+  // wrap a write as { es: ... } ("[object Object]" in a TEXT column) or read with ->> from text
+  const usedLocale = (locale: string | undefined): string | undefined => defaultLocale === undefined ? undefined : locale
 
   function applyReadFilter (doc: DocumentRow, collectionSlug: string): DocumentRow {
     const col = collections.get(collectionSlug)
@@ -289,7 +425,8 @@ export function createLocalApi (
       const executeFind = (): ResultAsync<DocumentRow[] | PaginatedResult<DocumentRow>, CmsError> => {
         let builder = qb.query(args.collection)
         if (args.includeDrafts) builder = builder.includeDrafts()
-        if (args.locale) builder = builder.locale(args.locale)
+        const locale = usedLocale(args.locale)
+        if (locale) builder = builder.locale(locale)
         if (args.whereClause) builder = builder.whereClause(args.whereClause)
         if (args.where) {
           for (const [k, v] of Object.entries(args.where)) {
@@ -328,14 +465,17 @@ export function createLocalApi (
       return executeFind()
     },
 
-    // findByID intentionally bypasses status filter — admin lookups need access to drafts
+    // Published-only by default so public by-ID reads never expose drafts; the admin opts in
     findByID (args) {
       const col = collections.get(args.collection)
       if (col.isErr()) return errAsync(col.error)
 
       const beforeReadHooks = col.value.hooks?.beforeRead
+      const query = qb.query(args.collection)
+      const locale = usedLocale(args.locale)
+      const base = locale ? query.locale(locale) : query
       const executeFindByID = (): ResultAsync<DocumentRow | null, CmsError> =>
-        qb.query(args.collection)
+        (args.includeDrafts === true ? base.includeDrafts() : base)
           .where('id', args.id)
           .whereClause(args.whereClause ?? {})
           .first()
@@ -359,44 +499,50 @@ export function createLocalApi (
       const col = collections.get(args.collection)
       if (col.isErr()) return errAsync(col.error)
       const isVersioned = col.value.versions?.drafts === true
+      const given: DocumentData = applyFieldDefaults(col.value.fields, args.data)
 
-      let data = isVersioned && args.draft
-        ? { ...args.data, _status: StatusCode.DRAFT }
+      const data = isVersioned && args.draft
+        ? { ...given, _status: StatusCode.DRAFT }
         : isVersioned
-          ? { ...args.data, _status: StatusCode.PUBLISHED }
-          : args.data
-
-      if (args.locale) {
-        data = wrapLocalizedFields(data, col.value.fields, args.locale)
-      }
+          // Published at once: a schedule has nothing left to do, and kept it
+          // would republish the document after a later unpublish.
+          ? { ...given, _status: StatusCode.PUBLISHED, publish_at: null }
+          : given
 
       const fields = col.value.fields
-      const beforeValidateHooks = col.value.hooks?.beforeValidate
+      const locale = usedLocale(args.locale)
 
       const executeCreate = (createData: DocumentData): ResultAsync<DocumentRow, CmsError> =>
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
-            const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
+            const ctx: WriteHookContext = { col: col.value, id: undefined, db: createHookDb(txQb, txPool) }
 
-            const fieldData = await unwrapTx(
-              runFieldHooks('beforeChange', fields, createData, undefined, args.collection)
-            )
-            const filteredData = applyWriteFilter(fieldData as DocumentData, args.collection, 'create')
-            const result = await unwrapTx(txQb.query(args.collection).insert(filteredData))
-            const afterResult = await unwrapTx(
-              runFieldHooks('afterChange', fields, result, result.id as string | undefined, args.collection)
-            )
-            return applyReadFilter(afterResult as DocumentRow, args.collection)
+            const changedData = await unwrapTx(runBeforeChange(ctx, createData))
+            const filteredData = applyWriteFilter(changedData as DocumentData, args.collection, 'create')
+            // Wrapped last, as update merges last: the hooks see the value written, not { [locale]: value }.
+            // No locale means the default one: a bare value in the JSONB column read null in every locale.
+            const insertData = locale
+              ? wrapLocalizedFields(filteredData, fields, locale)
+              : defaultLocale !== undefined ? wrapLocalizedFields(filteredData, fields, defaultLocale, localeCodes) : filteredData
+            const result = await unwrapTx(txQb.query(args.collection).insert(insertData))
+            const afterResult = await unwrapTx(runAfterChange(ctx, result, result.id))
+            return applyReadFilter(afterResult, args.collection)
           }),
           mapTxError
         )
 
-      if (beforeValidateHooks && beforeValidateHooks.length > 0) {
-        return runHooks(beforeValidateHooks, { data, collection: args.collection })
-          .andThen((hookData) => executeCreate(hookData as DocumentData))
-      }
-      return executeCreate(data)
+      // Checked after beforeValidate, as REST does; drafts may leave required fields out
+      const mode: ValidationMode = isVersioned && args.draft ? 'draft' : 'create'
+      const keepLocaleValues = locale === undefined ? localeCodes : undefined
+      const checkThenCreate = (checkData: DocumentData): ResultAsync<DocumentRow, CmsError> => args.skipValidation === true
+        ? executeCreate(checkData)
+        : checkFields(fields, checkData, mode, keepLocaleValues).andThen(executeCreate)
+
+      if (args.skipBeforeValidate === true) return checkThenCreate(data)
+      return runBeforeValidate(col.value, data)
+        .andThen((validatedData) => checkThenCreate(validatedData as DocumentData))
     },
 
     update (args) {
@@ -406,70 +552,55 @@ export function createLocalApi (
 
       let data = args.data
       if (isVersioned && args.publish) {
-        data = { ...data, _status: StatusCode.PUBLISHED }
+        // Publishing by hand cancels any pending schedule.
+        data = { ...data, _status: StatusCode.PUBLISHED, publish_at: null }
       } else if (isVersioned && args.draft) {
         data = { ...data, _status: StatusCode.DRAFT }
       }
 
       data = applyWriteFilter(data, args.collection, 'update')
 
-      const localizedNames = new Set(col.value.fields.filter(f => f.localized).map(f => f.name))
-      if (args.locale && localizedNames.size > 0) {
-        return ResultAsync.fromPromise(
-          pool.sql.begin(async (tx) => {
-            const txPool = txAsPool(tx)
-            const result = await unwrapTx(
-              mergeLocalizedUpdate(txPool, col.value.slug, args.id, data, localizedNames, args.locale as string)
-            )
-            return applyReadFilter(result, args.collection)
-          }),
-          mapTxError
-        )
-      }
-
-      const fields = col.value.fields
-      const beforeValidateHooks = col.value.hooks?.beforeValidate
+      const localizedNames = new Set(flattenFields(col.value.fields).filter(f => f.localized).map(f => f.name))
+      // No locale means the default one; replacing the column would drop the other locales
+      const locale = usedLocale(args.locale)
+      const mergeLocale = localizedNames.size > 0 ? locale ?? defaultLocale : undefined
+      const keepLocaleValues = locale === undefined ? localeCodes : undefined
 
       const executeUpdate = (updateData: DocumentData): ResultAsync<DocumentRow, CmsError> =>
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
-            const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
+            // With a locale, localized columns merge that one locale into their JSONB; the hooks
+            // around the write are the same either way.
+            const write = (writeData: DocumentData): ResultAsync<DocumentRow, CmsError> => (mergeLocale
+              ? mergeLocalizedUpdate(txPool, col.value, args.id, writeData, mergeLocale, keepLocaleValues)
+              : txQb.query(args.collection).includeDrafts().where('id', args.id).update<DocumentRow | undefined>(writeData)
+            ).andThen(row => foundRow(row, args.collection, args.id))
 
-            const fieldData = await unwrapTx(
-              runFieldHooks('beforeChange', fields, updateData, args.id, args.collection)
-            )
+            const ctx: WriteHookContext = { col: col.value, id: args.id, db: createHookDb(txQb, txPool) }
+            const changedData = await unwrapTx(runBeforeChange(ctx, updateData)) as DocumentData
 
-            if (isVersioned && args.publish && col.value.hooks) {
-              const result = await unwrapTx(
-                executeWithHooks(
-                  col.value.hooks.beforePublish,
-                  col.value.hooks.afterPublish,
-                  fieldData as DocumentData,
-                  args.id,
-                  args.collection,
-                  (finalData) => txQb.query(args.collection).where('id', args.id).update(finalData)
-                )
-              )
-              return applyReadFilter(result, args.collection)
-            }
-
-            const result = await unwrapTx(
-              txQb.query(args.collection).where('id', args.id).update(fieldData as DocumentData)
-            )
-            const afterResult = await unwrapTx(
-              runFieldHooks('afterChange', fields, result, args.id, args.collection)
-            )
-            return applyReadFilter(afterResult as DocumentRow, args.collection)
+            // Writes by ID address the row whatever its status (drafts are edited and published by ID).
+            // Publishing runs its own hooks right around the write, inside the change hooks.
+            const publishHooks = isVersioned && args.publish ? col.value.hooks : undefined
+            const result = await unwrapTx(publishHooks
+              ? executeWithHooks(publishHooks.beforePublish, publishHooks.afterPublish, changedData, args.id, args.collection, write)
+              : write(changedData))
+            const afterResult = await unwrapTx(runAfterChange(ctx, result, args.id))
+            return applyReadFilter(afterResult, args.collection)
           }),
           mapTxError
         )
 
-      if (beforeValidateHooks && beforeValidateHooks.length > 0) {
-        return runHooks(beforeValidateHooks, { data, id: args.id, collection: args.collection })
-          .andThen((hookData) => executeUpdate(hookData as DocumentData))
-      }
-      return executeUpdate(data)
+      // Only the fields sent are checked, so a partial update need not repeat required fields
+      const checkThenUpdate = (checkData: DocumentData): ResultAsync<DocumentRow, CmsError> => args.skipValidation === true
+        ? executeUpdate(checkData)
+        : checkFields(col.value.fields, checkData, 'update', keepLocaleValues).andThen(executeUpdate)
+
+      if (args.skipBeforeValidate === true) return checkThenUpdate(data)
+      return runBeforeValidate(col.value, data, args.id)
+        .andThen((validatedData) => checkThenUpdate(validatedData as DocumentData))
     },
 
     delete (args) {
@@ -483,10 +614,10 @@ export function createLocalApi (
         ResultAsync.fromPromise(
           pool.sql.begin(async (tx) => {
             const txPool = txAsPool(tx)
-            const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+            const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
 
             const result = await unwrapTx(
-              txQb.query(args.collection).where('id', args.id).delete()
+              txQb.query(args.collection).includeDrafts().where('id', args.id).delete()
             )
             return unwrapTx(runAfterHooks(afterDeleteHooks, result, args.id, args.collection))
           }),
@@ -554,12 +685,14 @@ export function createLocalApi (
       const col = collections.get(args.collection)
       if (col.isErr()) return errAsync(col.error)
 
-      const unpublishData: DocumentData = { _status: StatusCode.DRAFT }
+      // An unpublished document waits to be published by hand; a stale schedule
+      // (possibly in the past) would put it straight back on the next tick.
+      const unpublishData: DocumentData = { _status: StatusCode.DRAFT, publish_at: null }
 
       return ResultAsync.fromPromise(
         pool.sql.begin(async (tx) => {
           const txPool = txAsPool(tx)
-          const txQb = createQueryBuilder(txPool, collections, defaultLocale)
+          const txQb = createQueryBuilder(txPool, collections, defaultLocale, readOptions)
 
           if (col.value.hooks) {
             return unwrapTx(executeWithHooks(

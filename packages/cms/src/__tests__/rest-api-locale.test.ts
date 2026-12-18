@@ -158,6 +158,25 @@ describe('REST API locale parameter support', () => {
     expect(parsed.error).toContain('Invalid locale')
   })
 
+  it('GET /api/posts/:id?locale=es reads that locale, falling back to the default', async () => {
+    const { pool, routes } = setupLocaleRoutes()
+    const handler = routes.get('/api/posts/:id')?.GET
+    const res = makeMockRes()
+    await handler!(makeMockReq('GET', '/api/posts/abc-123?locale=es'), res, { id: 'abc-123' })
+    expect(res._status).toBe(200)
+    const queries = vi.mocked(pool.sql.unsafe).mock.calls.map(c => String(c[0]))
+    expect(queries.some(q => q.includes('COALESCE("title"->>\'es\', "title"->>\'en\') AS "title"'))).toBe(true)
+  })
+
+  it('GET /api/posts/:id with an invalid locale returns 400', async () => {
+    const { routes } = setupLocaleRoutes()
+    const handler = routes.get('/api/posts/:id')?.GET
+    const res = makeMockRes()
+    await handler!(makeMockReq('GET', '/api/posts/abc-123?locale=xx'), res, { id: 'abc-123' })
+    expect(res._status).toBe(400)
+    expect(JSON.parse(res.body).error).toContain('Invalid locale')
+  })
+
   it('PATCH /api/posts/:id?locale=es passes locale to update', async () => {
     const pool = makeMockPool([{ id: 'abc-123', title: '{"es":"Hola"}', slug: 'hello' }])
     const collections = createCollectionRegistry()

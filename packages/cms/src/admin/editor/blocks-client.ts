@@ -15,6 +15,12 @@ interface BlockEntry {
   [key: string]: string
 }
 
+/** `content[0][heading]` -> `heading`; a bare name is its own key. */
+function blockFieldKey (inputName: string): string {
+  const match = /\[([^\]]+)\]$/.exec(inputName)
+  return match?.[1] ?? inputName
+}
+
 function serializeBlocks (container: HTMLElement): void {
   const hidden = container.querySelector<HTMLInputElement>('input[type="hidden"]')
   if (!hidden) return
@@ -26,7 +32,7 @@ function serializeBlocks (container: HTMLElement): void {
     const inputs = item.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input:not([type="hidden"]), textarea, select')
     for (const input of inputs) {
       if (input.name) {
-        entry[input.name] = input.value
+        entry[blockFieldKey(input.name)] = input.value
       }
     }
     blocks.push(entry)
@@ -35,6 +41,7 @@ function serializeBlocks (container: HTMLElement): void {
 }
 
 function createBlockFieldset (blockDef: BlockDef, index: number, container: HTMLElement): HTMLElement {
+  const fieldName = container.querySelector<HTMLInputElement>('input[type="hidden"]')?.name ?? ''
   const fieldset = document.createElement('fieldset')
   fieldset.className = 'blocks-item'
   fieldset.setAttribute('data-block-index', String(index))
@@ -53,7 +60,7 @@ function createBlockFieldset (blockDef: BlockDef, index: number, container: HTML
     const input = document.createElement('input')
     input.className = 'form-input'
     input.type = 'text'
-    input.name = f.name
+    input.name = fieldName ? `${fieldName}[${index}][${f.name}]` : f.name
     input.value = ''
     label.appendChild(input)
     fieldset.appendChild(label)

@@ -5,7 +5,8 @@ Deps: `@valencets/core`, `@valencets/db`, `postgres`, `@valencets/resultkit`. Re
 
 ## Pipeline
 
-1. `handler.ts` — `createIngestionHandler`: receives `navigator.sendBeacon` POSTs.
+1. `handler.ts` — `createIngestionHandler`: receives `navigator.sendBeacon` POSTs. Bodies are capped
+   at `maxBodyBytes` (default `DEFAULT_BEACON_MAX_BYTES`, 64 KB); above it the handler answers 413.
 2. `beacon-validation.ts` — structure/intent-type/site-id validation (`MAX_BEACON_EVENTS` cap).
    **Invalid payloads still answer 200** — 4xx/5xx would trigger client retry storms. Bad data is
    dropped/audited, never stored.

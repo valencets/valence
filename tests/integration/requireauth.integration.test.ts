@@ -5,7 +5,7 @@ import type { DbPool } from '@valencets/db'
 import { collection, field, hashPassword } from '@valencets/cms'
 import { startTestApp } from './test-app.js'
 import type { TestApp } from './test-app.js'
-import { createAdminSql, getTestDbConfig } from './db-helpers.js'
+import { createAdminSql, getTestDbConfig, DB_HOOK_TIMEOUT_MS } from './db-helpers.js'
 
 const TEST_DB = 'valence_requireauth_integration_test'
 
@@ -81,7 +81,7 @@ beforeAll(async () => {
     requireAuth: false
   })
   requestWithoutAuth = supertest.agent(appWithoutAuth.server)
-}, 30_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 afterAll(async () => {
   await appWithAuth.close()
@@ -96,7 +96,7 @@ afterAll(async () => {
   `
   await adminSql.unsafe(`DROP DATABASE IF EXISTS ${TEST_DB}`)
   await adminSql.end()
-}, 15_000)
+}, DB_HOOK_TIMEOUT_MS)
 
 beforeEach(async () => {
   await pool.sql.unsafe('DELETE FROM "cms_sessions"')

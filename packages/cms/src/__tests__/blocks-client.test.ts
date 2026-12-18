@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach } from 'vitest'
+import { renderFieldInput } from '../admin/field-renderers.js'
+import { renderEditView } from '../admin/edit-view.js'
+import { collection } from '../schema/collection.js'
+import { field } from '../schema/fields.js'
 
 describe('Admin client JS for blocks field', () => {
   beforeEach(() => {
@@ -29,5 +33,48 @@ describe('Admin client JS for blocks field', () => {
     const hidden = document.querySelector('input[type="hidden"]') as HTMLInputElement
     const parsed = JSON.parse(hidden.value)
     expect(parsed).toHaveLength(0)
+  })
+})
+
+// #389: block inputs used to post under their bare child names, so a block child named
+// like a collection field overwrote that field on save.
+describe('block inputs do not post as top-level fields', () => {
+  const content = field.blocks({ name: 'content', blocks: [{ slug: 'hero', fields: [field.text({ name: 'title' })] }] })
+  const stored = JSON.stringify([{ blockType: 'hero', title: 'Block title' }])
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('names stored block inputs under the blocks field', () => {
+    const col = collection({ slug: 'pages', fields: [field.text({ name: 'title' }), content] })
+    const html = renderEditView(col, { id: 'abc', title: 'Page title', content: [{ blockType: 'hero', title: 'Block title' }] })
+    expect(html.match(/name="title"/g)).toHaveLength(1)
+    expect(html).toContain('name="content[0][title]" value="Block title"')
+  })
+
+  it('serializes a stored block input under its child name', async () => {
+    document.body.innerHTML = renderFieldInput(content, stored)
+    const { initBlocksFields } = await import('../admin/editor/blocks-client.js')
+    initBlocksFields()
+    const input = document.querySelector('input[name="content[0][title]"]') as HTMLInputElement
+    input.value = 'Edited'
+    input.dispatchEvent(new Event('input'))
+    const hidden = document.querySelector('input[name="content"]') as HTMLInputElement
+    expect(JSON.parse(hidden.value)).toEqual([{ blockType: 'hero', title: 'Edited' }])
+  })
+
+  it('names added block inputs under the blocks field and serializes them by child name', async () => {
+    document.body.innerHTML = renderFieldInput(content, stored)
+    const { initBlocksFields } = await import('../admin/editor/blocks-client.js')
+    initBlocksFields()
+    const addBtn = document.querySelector('.blocks-add-btn') as HTMLButtonElement
+    addBtn.click()
+    const added = document.querySelector('input[name="content[1][title]"]') as HTMLInputElement | null
+    expect(added).not.toBeNull()
+    added!.value = 'Second'
+    added!.dispatchEvent(new Event('input'))
+    const hidden = document.querySelector('input[name="content"]') as HTMLInputElement
+    expect(JSON.parse(hidden.value)).toEqual([{ blockType: 'hero', title: 'Block title' }, { blockType: 'hero', title: 'Second' }])
   })
 })

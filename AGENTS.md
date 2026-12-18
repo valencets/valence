@@ -18,7 +18,7 @@ pnpm monorepo (`packages/*`), TypeScript strict, ESM only (`"type": "module"`, i
 
 | Package | npm name | Role |
 |---|---|---|
-| `packages/valence` | `@valencets/valence` | CLI (`init/dev/start/migrate/build/user:create/learn`), dev+prod HTTP server, config loader, codegen, esbuild client bundling, store wiring/session identity |
+| `packages/valence` | `@valencets/valence` | CLI (`init/dev/start/migrate/migrate:generate/build/user:create/learn`), dev+prod HTTP server, config loader, codegen, esbuild client bundling, store wiring/session identity |
 | `packages/cms` | `@valencets/cms` | Schema engine: `collection()`/`field.*`/`global()`, query builder, migration generator, REST + Local API, admin panel (server-rendered HTML strings), auth (Argon2id + sessions + CSRF), media/Sharp |
 | `packages/store` | `@valencets/store` | Schema-driven shared state: scopes (`page/session/user/global`), mutations with optimistic rebase, SSE broadcast, fragment mode, declarative `data-*` binding, postgres persistence |
 | `packages/core` | `@valencets/core` | Client router (pushState, prefetch, page cache, view transitions, server islands) + server primitives (route matcher, security headers, CSRF, static files, rate limit, middleware) + client telemetry engine (ring buffer, delegation, sendBeacon) |
@@ -75,7 +75,8 @@ Wiring happens at the top, in `valence`.
 
 - Passwords: Argon2id (`cms/src/auth/password.ts`). Sessions: UUID in `cms_sessions`, expiry +
   soft-delete checked on every validation; cookie `httpOnly; SameSite=Lax; Secure` (Secure derived from transport).
-- CSRF: double-submit token, timing-safe compare (`core/src/server/csrf.ts`), on all admin forms.
+- CSRF: on all admin forms, single-use tokens bound to the session that loaded the page (login-page
+  tokens only for login; `cms/src/admin/csrf-store.ts`), timing-safe compare (`core/src/server/csrf.ts`).
 - Anonymous store sessions: HMAC-SHA256 signed `id.sig` tokens over `CMS_SECRET`, verified timing-safely
   (`valence/src/store-session.ts`). Forged ids → 401. User-scoped stores require a validated CMS session (else 403).
 - SQL: parameterized everywhere via `safeQuery` (`cms/src/db/safe-query.ts`); identifiers pass
@@ -85,7 +86,10 @@ Wiring happens at the top, in `valence`.
 - Static files: null-byte/backslash/control-char rejection, decode, `..` rejection, then resolved-path
   containment check (`core/src/server/static-files.ts`). Keep the resolve+startsWith barrier visible to CodeQL.
 - Security headers + CSP set on every response (`core/src/server/security-headers.ts`); admin uses nonce CSP.
-- Telemetry ingestion returns 200 even for bad payloads (avoids client retry storms); bad data is audited, not stored.
+- Telemetry ingestion returns 200 for malformed or invalid payloads (avoids client retry storms); bad data is
+  audited, not stored. The one exception: a body over `maxBodyBytes` (default 64 KB) gets 413.
+- Request bodies are capped everywhere (1 MB by default, 10 MB for media uploads). A body over the cap gets
+  413 with `Connection: close`, and every body reader settles even when the client left before the read began.
 
 ## Commands
 

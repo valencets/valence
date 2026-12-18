@@ -3,8 +3,9 @@ import { ResultAsync, fromThrowable } from '@valencets/resultkit'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import type { DbConfig } from '@valencets/db'
-import type { CollectionConfig } from '@valencets/cms'
+import type { CollectionConfig, LocalizationConfig } from '@valencets/cms'
 import type { OnServerContext, RouteConfig } from './define-config.js'
+import type { ScheduledPublishSettings } from './publish-scheduler.js'
 import { log } from './cli-utils.js'
 
 let tsxRegistered = false
@@ -24,9 +25,14 @@ export async function registerTsxLoader (): Promise<void> {
 
 export interface UserConfig {
   readonly collections: ReadonlyArray<CollectionConfig>
+  // Only the server settings the request pipeline needs; port and host come from the environment.
+  readonly server: {
+    readonly maxBodyBytes?: number | undefined
+  }
   readonly admin?: {
     readonly requireAuth?: boolean | undefined
   } | undefined
+  readonly localization?: LocalizationConfig | undefined
   readonly telemetry?: {
     readonly enabled: boolean
     readonly endpoint: string
@@ -41,6 +47,7 @@ export interface UserConfig {
   readonly routes?: readonly RouteConfig[] | undefined
   // Store definitions — contain mutation server/client functions, only via direct import.
   readonly stores?: readonly import('@valencets/store').StoreInput[] | undefined
+  readonly scheduledPublish?: ScheduledPublishSettings | undefined
 }
 
 export function loadEnvConfig (): DbConfig | null {
@@ -120,8 +127,11 @@ export async function loadUserConfig (): Promise<UserConfig | null> {
     if (result && typeof result.isOk === 'function' && result.isOk()) {
       return {
         collections: result.value?.collections ?? [],
+        server: { maxBodyBytes: result.value?.server?.maxBodyBytes },
         admin: result.value?.admin,
+        localization: result.value?.localization,
         telemetry: result.value?.telemetry,
+        scheduledPublish: result.value?.scheduledPublish,
         // onServer, routes, and stores contain functions and can only be
         // preserved via direct import — serialisation through the tsx subprocess would lose them.
         onServer: result.value?.onServer,
@@ -147,10 +157,13 @@ async function loadViaSubprocess (configPath: string): Promise<UserConfig | null
     '    process.stdout.write(JSON.stringify({',
     '      collections: r.value.collections.map(c => ({',
     '        slug: c.slug, labels: c.labels, auth: c.auth, upload: c.upload,',
-    '        timestamps: c.timestamps, fields: c.fields',
+    '        timestamps: c.timestamps, versions: c.versions, fields: c.fields',
     '      })),',
+    '      server: { maxBodyBytes: r.value.server?.maxBodyBytes },',
     '      admin: r.value.admin,',
-    '      telemetry: r.value.telemetry',
+    '      localization: r.value.localization,',
+    '      telemetry: r.value.telemetry,',
+    '      scheduledPublish: r.value.scheduledPublish',
     '    }));',
     '  }',
     '})',
@@ -178,11 +191,11 @@ async function loadViaSubprocess (configPath: string): Promise<UserConfig | null
 
   const parseResult = safeJsonParseConfig(output)
   if (parseResult.isErr() || parseResult.value === null) return null
-  const parsed = parseResult.value as { collections: import('@valencets/cms').CollectionConfig[]; admin?: UserConfig['admin']; telemetry?: UserConfig['telemetry'] }
+  const parsed = parseResult.value as { collections: import('@valencets/cms').CollectionConfig[]; server?: UserConfig['server']; admin?: UserConfig['admin']; localization?: UserConfig['localization']; telemetry?: UserConfig['telemetry']; scheduledPublish?: UserConfig['scheduledPublish'] }
 
   // Re-hydrate through collection() to get proper CollectionConfig objects.
   // onServer and routes cannot be recovered from the subprocess — functions are not serialisable.
   const { collection: col } = await import('@valencets/cms')
   const collections = parsed.collections.map((c) => col(c))
-  return { collections, admin: parsed.admin, telemetry: parsed.telemetry }
+  return { collections, server: { maxBodyBytes: parsed.server?.maxBodyBytes }, admin: parsed.admin, localization: parsed.localization, telemetry: parsed.telemetry, scheduledPublish: parsed.scheduledPublish }
 }

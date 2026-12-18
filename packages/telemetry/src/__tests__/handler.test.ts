@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createIngestionHandler } from '../handler.js'
+import { createIngestionHandler, DEFAULT_BEACON_MAX_BYTES } from '../handler.js'
 
 import { makeMockPool } from '@valencets/db/test'
 
@@ -147,5 +147,61 @@ describe('createIngestionHandler', () => {
     const res = mockRes()
     await handler(mockReq(payload, 'POST'), res as never)
     expect(res._status).toBe(200)
+  })
+
+  describe('body size limit', () => {
+    it('defaults to 64 KB', () => {
+      expect(DEFAULT_BEACON_MAX_BYTES).toBe(65_536)
+    })
+
+    it('returns 413 when the body exceeds the default limit', async () => {
+      const pool = makeMockPool([])
+      const handler = createIngestionHandler({ pool })
+      const res = mockRes()
+      await handler(mockReq('x'.repeat(DEFAULT_BEACON_MAX_BYTES + 1)), res as never)
+      expect(res._status).toBe(413)
+    })
+
+    it('returns 413 early when Content-Length declares an oversized body', async () => {
+      const pool = makeMockPool([])
+      const handler = createIngestionHandler({ pool, maxBodyBytes: 100 })
+      const res = mockRes()
+      await handler(mockReq('[]', 'POST', { 'content-length': '101' }), res as never)
+      expect(res._status).toBe(413)
+    })
+
+    it('accepts a body exactly at the limit', async () => {
+      const pool = makeMockPool([])
+      const handler = createIngestionHandler({ pool, maxBodyBytes: 2 })
+      const res = mockRes()
+      await handler(mockReq('[]'), res as never)
+      expect(res._status).toBe(200)
+    })
+
+    it('honours a configured maxBodyBytes', async () => {
+      const pool = makeMockPool([])
+      const handler = createIngestionHandler({ pool, maxBodyBytes: 10 })
+      const res = mockRes()
+      await handler(mockReq('x'.repeat(11)), res as never)
+      expect(res._status).toBe(413)
+      expect(JSON.parse(res._body)).toEqual({ error: 'Request entity too large' })
+    })
+
+    it('stays silent-accept (200) on a stream error under the limit', async () => {
+      const pool = makeMockPool([])
+      const handler = createIngestionHandler({ pool })
+      const req = {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        url: '/api/telemetry'
+      } as import('node:http').IncomingMessage
+      req.on = ((event: string, cb: (err: Error) => void) => {
+        if (event === 'error') setTimeout(() => cb(new Error('reset')), 0)
+        return req
+      }) as typeof req.on
+      const res = mockRes()
+      await handler(req, res as never)
+      expect(res._status).toBe(200)
+    })
   })
 })

@@ -367,6 +367,8 @@ export function initRouter (
   let activeNavigationUrl: string | null = null
   let activeAnchor: HTMLAnchorElement | null = null
   let loadingTimeoutId: ReturnType<typeof setTimeout> | null = null
+  // Bumped by every navigation, so a click can tell that a later one aborted it.
+  let navigationSeq = 0
 
   function setLoadingState (anchor: HTMLAnchorElement, url: string): void {
     clearLoadingState()
@@ -397,6 +399,7 @@ export function initRouter (
   }
 
   function navigate (url: string, hash?: string): ResultAsync<void, RouterError> {
+    navigationSeq += 1
     const fromUrl = window.location.href
     const detail: NavigationDetail = { fromUrl, toUrl: url }
 
@@ -454,6 +457,8 @@ export function initRouter (
     const popEvent = event
     const state = toHistoryStateShape(popEvent.state)
     const url = state?.url ?? window.location.href
+    navigationSeq += 1
+    const seq = navigationSeq
 
     const startTime = performance.now()
 
@@ -476,7 +481,12 @@ export function initRouter (
           detail: perfDetail
         }))
         scrollRestore.restorePosition(state)
-      }, () => undefined)
+      }, (error) => {
+        // The URL already shows the history entry; reload it rather than leave
+        // the previous page's content under it.
+        if (seq !== navigationSeq || error.code === RouterErrorCode.AUTH_REDIRECT) return
+        window.location.reload()
+      })
   }
 
   function onClick (event: Event): void {
@@ -500,7 +510,15 @@ export function initRouter (
     if (activeNavigationUrl === url) return
 
     setLoadingState(anchor, url)
-    navigate(url, hash)
+    const navigation = navigate(url, hash)
+    const seq = navigationSeq
+    // The click was preventDefault()-ed, so a failed swap must still take the
+    // user where they clicked. Not when a later navigation aborted this one,
+    // and not on AUTH_REDIRECT, which already set location.
+    navigation.match(() => undefined, (error) => {
+      if (seq !== navigationSeq || error.code === RouterErrorCode.AUTH_REDIRECT) return
+      window.location.assign(hash !== undefined ? url + hash : url)
+    })
   }
 
   document.body.addEventListener('click', onClick)

@@ -3,18 +3,25 @@ import type { DbPool } from '@valencets/db'
 import type { CollectionRegistry, GlobalRegistry } from '../schema/registry.js'
 import type { ResultAsync } from '@valencets/resultkit'
 import { createLocalApi } from './local-api.js'
-import { sendApiJson, sendErrorJson, safeReadBody, safeJsonParse } from './http-utils.js'
+import { sendApiJson, sendErrorJson, sendBodyErrorJson, safeReadBody, safeJsonParse } from './http-utils.js'
 import type { DocumentData } from '../db/query-builder.js'
 import { generateZodSchema, generatePartialSchema, generateDraftSchema } from '../validation/zod-generator.js'
+import { validationMessage } from '../validation/validate-document.js'
+import { findBadDateFilter, utcDateFilters } from '../validation/date-text.js'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { PaginatedResult, WhereClause } from '../db/query-types.js'
 import type { DocumentRow } from '../db/query-builder.js'
 import type { CmsError } from '../schema/types.js'
 import { flattenFields } from '../schema/field-utils.js'
+import { applyFieldDefaults } from '../schema/field-defaults.js'
 import { isAuthEnabled, getAuthFields } from '../auth/auth-config.js'
 import { parseCookie } from '../auth/cookie.js'
 import { validateSession } from '../auth/session.js'
 import { resolveAccess } from '../access/access-resolver.js'
+import { resolvePublishAt } from './publish-at.js'
+import type { ScheduleIntent } from './publish-at.js'
+import { runBeforeValidate } from '../hooks/before-validate.js'
+import type { HookData } from '../hooks/hook-types.js'
 
 export type RestRouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: Record<string, string>) => Promise<void>
 
@@ -28,6 +35,7 @@ export interface RestRouteEntry {
 interface LocalizationParam {
   readonly defaultLocale: string
   readonly locales: readonly { readonly code: string }[]
+  readonly fallback?: boolean | undefined
 }
 
 interface AuthenticatedUser {
@@ -73,6 +81,48 @@ function getAllowedFields (col: CollectionConfig): Set<string> {
   const allowed = new Set<string>(names)
   for (const sys of SYSTEM_COLUMNS) allowed.add(sys)
   return allowed
+}
+
+interface SplitBody {
+  readonly body: unknown
+  readonly publishAt: unknown
+}
+
+// publish_at is a system column, not a field: the field validators would strip it
+// (or reject it on strict auth schemas), so it is taken out and checked on its own.
+function splitPublishAt (parsed: DocumentData): SplitBody {
+  // JSON.parse can return null, an array or a scalar despite the type; the validators reject those.
+  const isPlainObject = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+  if (!isPlainObject || !('publish_at' in parsed)) {
+    return { body: parsed, publishAt: undefined }
+  }
+  const { publish_at: publishAt, ...body } = parsed
+  return { body, publishAt }
+}
+
+// Before validation, so a required field left out takes its default. A body that is not an
+// object (null, an array, a scalar) is left for the validator to refuse.
+function withFieldDefaults (col: CollectionConfig, body: unknown): unknown {
+  const isPlainObject = body !== null && typeof body === 'object' && !Array.isArray(body)
+  return isPlainObject ? applyFieldDefaults(col.fields, body as DocumentData) : body
+}
+
+function withPublishAt (data: DocumentData, publishAt: string | null | undefined): DocumentData {
+  return publishAt === undefined ? data : { ...data, publish_at: publishAt }
+}
+
+function scheduleOrReject (
+  drafts: boolean,
+  intent: ScheduleIntent,
+  value: unknown,
+  res: ServerResponse
+): { ok: true, value: string | null | undefined } | { ok: false } {
+  const result = resolvePublishAt({ drafts, intent, value })
+  if (result.isErr()) {
+    sendErrorJson(res, result.error.message, 400)
+    return { ok: false }
+  }
+  return { ok: true, value: result.value }
 }
 
 function parseUrlParams (url: string): URLSearchParams {
@@ -125,6 +175,11 @@ function parseQueryParams (
     }
     where[key] = value
   }
+  // postgres.js would throw on it in new Date() and the client would get a 500
+  const badDate = findBadDateFilter(col.fields, where)
+  if (badDate !== null) {
+    return { ok: false, message: `Invalid filter value for ${badDate}: must be an ISO 8601 date` }
+  }
 
   return {
     ok: true,
@@ -133,7 +188,7 @@ function parseQueryParams (
       orderBy: sortField !== null ? { field: sortField, direction } : undefined,
       page,
       perPage,
-      filters: Object.keys(where).length > 0 ? where : undefined,
+      filters: Object.keys(where).length > 0 ? utcDateFilters(col.fields, where) : undefined,
       includeDrafts,
       locale: localeVal
     }
@@ -158,6 +213,27 @@ function validateLocale (
     return false
   }
   return true
+}
+
+/**
+ * Runs beforeValidate on the body so validation sees what the hooks made of it (a hook may fill a
+ * required field). Answers 400 with the hook's message and returns null when a hook fails.
+ */
+async function runBeforeValidateOrReply (
+  col: CollectionConfig,
+  body: unknown,
+  res: ServerResponse,
+  id?: string
+): Promise<HookData | null> {
+  // Hooks expect an object; anything else is refused here as validation would refuse it.
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    sendErrorJson(res, 'Validation failed: request body must be a JSON object', 400)
+    return null
+  }
+  const result = await runBeforeValidate(col, body as HookData, id)
+  if (result.isOk()) return result.value
+  sendErrorJson(res, result.error.message, 400)
+  return null
 }
 
 async function authenticateRequest (req: IncomingMessage, pool: DbPool): Promise<AuthenticatedUser | null> {
@@ -226,7 +302,7 @@ export function createRestRoutes (
   globals: GlobalRegistry,
   localization?: LocalizationParam
 ): Map<string, RestRouteEntry> {
-  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale)
+  const api = createLocalApi(pool, collections, globals, localization?.defaultLocale, { fallback: localization?.fallback, locales: localization?.locales.map(l => l.code) })
   const routes = new Map<string, RestRouteEntry>()
   const validLocaleCodes = localization
     ? new Set(localization.locales.map(l => l.code))
@@ -274,7 +350,8 @@ export function createRestRoutes (
           perPage,
           filters,
           whereClause: access.whereClause,
-          includeDrafts
+          // A read rule may open a collection to the public; drafts stay for signed-in users
+          includeDrafts: includeDrafts && user !== null
         })
         result.match(
           (docs) => {
@@ -292,19 +369,23 @@ export function createRestRoutes (
         const locale = parseLocaleFromUrl(url)
         if (!validateLocale(locale, validLocaleCodes, res)) return
         const bodyResult = await safeReadBody(req)
-        if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+        if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
         const parseResult = await safeJsonParse(bodyResult.value)
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
         const urlParams = parseUrlParams(url)
         const isDraft = urlParams.get('draft') === 'true'
+        const split = splitPublishAt(parseResult.value)
+        const schedule = scheduleOrReject(isVersioned, isDraft ? 'draft' : 'publish', split.publishAt, res)
+        if (!schedule.ok) return
         const schema = isDraft && safeDraftSchema !== undefined ? safeDraftSchema : safeZodSchema
-        const validation = schema.safeParse(parseResult.value)
+        const hooked = await runBeforeValidateOrReply(col, withFieldDefaults(col, split.body), res)
+        if (hooked === null) return
+        const validation = schema.safeParse(hooked)
         if (!validation.success) {
-          const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
-          sendErrorJson(res, `Validation failed: ${issues}`, 400)
+          sendErrorJson(res, validationMessage(validation.error), 400)
           return
         }
-        const result = await api.create({ collection: slug, data: validation.data as DocumentData, draft: isDraft, locale })
+        const result = await api.create({ collection: slug, data: withPublishAt(validation.data as DocumentData, schedule.value), draft: isDraft, locale, skipBeforeValidate: true, skipValidation: true })
         result.match(
           (doc) => sendApiJson(res, doc as DocumentData, 201),
           (err) => sendErrorJson(res, err.message, 400)
@@ -320,7 +401,16 @@ export function createRestRoutes (
         if (!id) { sendErrorJson(res, 'Missing document ID', 400); return }
         const access = await checkAccess(col, 'read', req, user, res, id)
         if (!access.allowed) return
-        const result = await api.findByID({ collection: slug, id, whereClause: access.whereClause })
+        const params = parseUrlParams(req.url ?? '')
+        const locale = params.get('locale') ?? undefined
+        if (!validateLocale(locale, validLocaleCodes, res)) return
+        const result = await api.findByID({
+          collection: slug,
+          id,
+          whereClause: access.whereClause,
+          includeDrafts: params.get('draft') === 'true' && user !== null,
+          locale
+        })
         result.match(
           (doc) => doc ? sendApiJson(res, doc as DocumentData) : sendErrorJson(res, 'Not found', 404),
           (err) => sendErrorJson(res, err.message, 500)
@@ -338,25 +428,32 @@ export function createRestRoutes (
         const locale = parseLocaleFromUrl(url)
         if (!validateLocale(locale, validLocaleCodes, res)) return
         const bodyResult = await safeReadBody(req)
-        if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+        if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
         const parseResult = await safeJsonParse(bodyResult.value)
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
-        const validation = safePatchSchema.safeParse(parseResult.value)
-        if (!validation.success) {
-          const issues = validation.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')
-          sendErrorJson(res, `Validation failed: ${issues}`, 400)
-          return
-        }
         const urlParams = parseUrlParams(url)
         const isDraft = urlParams.get('draft') === 'true'
         const isPublish = urlParams.get('publish') === 'true'
+        const intent: ScheduleIntent = isPublish ? 'publish' : isDraft ? 'draft' : 'keep'
+        const split = splitPublishAt(parseResult.value)
+        const schedule = scheduleOrReject(isVersioned, intent, split.publishAt, res)
+        if (!schedule.ok) return
+        const hooked = await runBeforeValidateOrReply(col, split.body, res, id)
+        if (hooked === null) return
+        const validation = safePatchSchema.safeParse(hooked)
+        if (!validation.success) {
+          sendErrorJson(res, validationMessage(validation.error), 400)
+          return
+        }
         const result = await api.update({
           collection: slug,
           id,
-          data: validation.data as DocumentData,
+          data: withPublishAt(validation.data as DocumentData, schedule.value),
           draft: isDraft,
           publish: isPublish,
-          locale
+          locale,
+          skipBeforeValidate: true,
+          skipValidation: true
         })
         result.match(
           (doc) => sendApiJson(res, doc as DocumentData),
@@ -398,7 +495,7 @@ export function createRestRoutes (
         const user = await authenticateRequest(req, pool)
         if (!requireJsonContentType(req, res)) return
         const bodyResult = await safeReadBody(req)
-        if (bodyResult.isErr()) { sendErrorJson(res, bodyResult.error.message, 400); return }
+        if (bodyResult.isErr()) { sendBodyErrorJson(res, bodyResult.error); return }
         const parseResult = await safeJsonParse(bodyResult.value)
         if (parseResult.isErr()) { sendErrorJson(res, parseResult.error.message, 400); return }
 

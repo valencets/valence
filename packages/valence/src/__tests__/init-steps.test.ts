@@ -4,9 +4,10 @@ import {
   parseInitFlags,
   askWithDefault,
   confirmWithDefault,
-  createDbInvocations,
   migrationTargets,
-  initSummary
+  initSummary,
+  detectInvokingPackageManager,
+  runScriptCommand
 } from '../init-steps.js'
 
 interface FakeReadline {
@@ -78,36 +79,6 @@ describe('EOF-safe prompts', () => {
   })
 })
 
-describe('createDbInvocations', () => {
-  it('creates the project database and its _dev sibling with full connection flags', () => {
-    const invocations = createDbInvocations({
-      dbName: 'shop', dbHost: 'db.internal', dbPort: '5433', dbUser: 'app', dbPassword: 'sekret'
-    })
-
-    expect(invocations).toHaveLength(2)
-    expect(invocations[0]!.file).toBe('createdb')
-    expect(invocations[0]!.args).toEqual(['-h', 'db.internal', '-p', '5433', '-U', 'app', 'shop'])
-    expect(invocations[1]!.args).toEqual(['-h', 'db.internal', '-p', '5433', '-U', 'app', 'shop_dev'])
-    for (const invocation of invocations) {
-      expect(invocation.env.PGPASSWORD).toBe('sekret')
-    }
-  })
-
-  it('passes hostile answers as argv entries, never through a shell', () => {
-    const invocations = createDbInvocations({
-      dbName: 'x; rm -rf /', dbHost: '$(whoami)', dbPort: '5432', dbUser: 'a b', dbPassword: 'p'
-    })
-
-    // Argv arrays reach execFile verbatim — nothing is ever interpolated
-    // into a shell string, so metacharacters are inert data.
-    expect(invocations[0]!.args).toContain('x; rm -rf /')
-    expect(invocations[0]!.args).toContain('$(whoami)')
-    const flattened = [invocations[0]!.file, ...invocations[0]!.args].join(' ')
-    expect(invocations[0]!).not.toHaveProperty('command')
-    expect(flattened).toContain('$(whoami)')
-  })
-})
-
 describe('migrationTargets', () => {
   it('migrates both the base database and the _dev database valence dev uses', () => {
     const targets = migrationTargets({
@@ -131,6 +102,39 @@ describe('initSummary', () => {
     expect(summary).not.toContain('Your project is ready')
     expect(summary).toContain('database creation failed')
     expect(summary).toContain('migrations failed')
+  })
+
+  it('tells the user how to create the first admin before pointing at /admin', () => {
+    const summary = initSummary('my-app', 3000, [], false, 'npm')
+    expect(summary).toContain('npm run user:create')
+    expect(summary.indexOf('user:create')).toBeLessThan(summary.indexOf('/admin'))
+  })
+
+  it('speaks the package manager that ran init', () => {
+    expect(initSummary('my-app', 3000, [], false, 'npm')).toContain('npm run dev')
+    expect(initSummary('my-app', 3000, [], false, 'npm')).not.toContain('pnpm dev')
+    expect(initSummary('my-app', 3000, [], false, 'pnpm')).toContain('pnpm dev')
+  })
+})
+
+describe('detectInvokingPackageManager', () => {
+  it('reads the package manager from npm_config_user_agent', () => {
+    expect(detectInvokingPackageManager('pnpm/10.30.3 npm/? node/v22.0.0 darwin arm64')).toBe('pnpm')
+    expect(detectInvokingPackageManager('yarn/1.22.22 npm/? node/v22.0.0 darwin arm64')).toBe('yarn')
+    expect(detectInvokingPackageManager('npm/11.0.0 node/v26.0.0 darwin arm64 workspaces/false')).toBe('npm')
+  })
+
+  it('falls back to npm, which ships with Node, when nothing says otherwise', () => {
+    expect(detectInvokingPackageManager(undefined)).toBe('npm')
+    expect(detectInvokingPackageManager('')).toBe('npm')
+  })
+})
+
+describe('runScriptCommand', () => {
+  it('uses "npm run" for npm and the bare form elsewhere', () => {
+    expect(runScriptCommand('npm', 'dev')).toBe('npm run dev')
+    expect(runScriptCommand('pnpm', 'dev')).toBe('pnpm dev')
+    expect(runScriptCommand('yarn', 'user:create')).toBe('yarn user:create')
   })
 })
 

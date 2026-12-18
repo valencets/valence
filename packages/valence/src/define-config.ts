@@ -3,9 +3,11 @@ import type { Result } from '@valencets/resultkit'
 import { z } from 'zod'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { DbPool } from '@valencets/db'
-import type { CmsInstance, CollectionConfig } from '@valencets/cms'
+import type { CmsInstance, CollectionConfig, LocalizationConfig } from '@valencets/cms'
 import { validateCollections } from './validate-collections.js'
-import type { StoreInput } from '@valencets/store'
+import { DEFAULT_ACTION_MAX_BODY_BYTES } from './action.js'
+import { resolveScheduledPublish } from './publish-scheduler.js'
+import type { StoreInput, StoreState } from '@valencets/store'
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>) => void | Promise<void>
 
@@ -16,6 +18,10 @@ export interface LoaderContext {
   readonly req: IncomingMessage
   readonly pool: DbPool
   readonly cms: CmsInstance
+  /** The caller's state in a registered store, identity-checked like the
+   *  store endpoints; null for unknown stores, unauthorized callers, or an
+   *  app without stores. May set a session cookie on the response. */
+  readonly readStoreState: (slug: string) => Promise<StoreState | null>
 }
 
 // Result returned by a loader function
@@ -33,6 +39,8 @@ export interface ActionContext {
   readonly req: IncomingMessage
   readonly pool: DbPool
   readonly cms: CmsInstance
+  /** Same as LoaderContext.readStoreState. */
+  readonly readStoreState: (slug: string) => Promise<StoreState | null>
 }
 
 // Result returned by an action function
@@ -68,6 +76,10 @@ export interface OnServerContext {
   readonly pool: DbPool
   readonly cms: CmsInstance
   readonly registerRoute: (method: string, path: string, handler: RouteHandler) => void
+  /** Reads the caller's store state from inside a registered route handler.
+   *  Stores are wired after onServer returns, so call it per request, not
+   *  during onServer itself (it answers null until then). */
+  readonly readStoreState: (slug: string, req: IncomingMessage, res: ServerResponse) => Promise<StoreState | null>
 }
 
 export interface ValenceConfig {
@@ -87,8 +99,14 @@ export interface ValenceConfig {
   readonly server: {
     readonly port: number
     readonly host?: string | undefined
+    /** Largest form post a loader/action route buffers, in bytes; larger posts get 413. Defaults to 1 MB. */
+    readonly maxBodyBytes?: number | undefined
   }
   readonly collections: ReadonlyArray<CollectionConfig>
+  /** Per-locale content for fields marked `localized: true`: the admin gets a
+   *  locale picker, REST takes `?locale=`, and each such column holds a
+   *  JSONB object with one key per locale. */
+  readonly localization?: LocalizationConfig | undefined
   readonly telemetry?: {
     readonly enabled: boolean
     readonly endpoint: string
@@ -115,6 +133,14 @@ export interface ValenceConfig {
   readonly routes?: readonly RouteConfig[] | undefined
   // Enable the GraphQL endpoint at POST /graphql. Requires @valencets/graphql installed.
   readonly graphql?: boolean | undefined
+  /** Publishes drafts whose `publish_at` has passed. `valence dev` and `valence start`
+   *  run it when a collection has `versions: { drafts: true }`; `enabled: false` turns it
+   *  off (for example when another process publishes). Checks every 60 s by default;
+   *  `intervalMs` takes 1000 (one second) to 86 400 000 (one day). */
+  readonly scheduledPublish?: {
+    readonly enabled?: boolean | undefined
+    readonly intervalMs?: number | undefined
+  } | undefined
 }
 
 export interface ResolvedValenceConfig {
@@ -134,8 +160,10 @@ export interface ResolvedValenceConfig {
   readonly server: {
     readonly port: number
     readonly host: string
+    readonly maxBodyBytes: number
   }
   readonly collections: ReadonlyArray<CollectionConfig>
+  readonly localization?: LocalizationConfig | undefined
   readonly telemetry?: {
     readonly enabled: boolean
     readonly endpoint: string
@@ -159,6 +187,10 @@ export interface ResolvedValenceConfig {
   readonly stores?: readonly StoreInput[] | undefined
   // Whether GraphQL endpoint is enabled.
   readonly graphql?: boolean | undefined
+  readonly scheduledPublish: {
+    readonly enabled: boolean
+    readonly intervalMs: number
+  }
 }
 
 export interface ConfigError {
@@ -194,13 +226,36 @@ const dbSchema = z.object({
   }
 })
 
+// Locale codes end up as JSON keys and in generated SQL, so only plain
+// language tags (en, pt-BR, zh-Hant) are accepted.
+const LOCALE_CODE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/
+
+const localizationSchema = z.object({
+  defaultLocale: z.string().min(1),
+  locales: z.array(z.object({
+    code: z.string().regex(LOCALE_CODE, 'must be a language tag like en or pt-BR'),
+    label: z.string().min(1)
+  })),
+  fallback: z.boolean().optional()
+}).superRefine((loc, ctx) => {
+  if (loc.locales.length === 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['locales'], message: 'localization.locales must contain at least one locale' })
+    return
+  }
+  if (!loc.locales.some((l) => l.code === loc.defaultLocale)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['defaultLocale'], message: `defaultLocale "${loc.defaultLocale}" must be one of the locales` })
+  }
+})
+
 const configSchema = z.object({
   db: dbSchema,
   server: z.object({
     port: z.number().int().min(1).max(65535),
-    host: z.string().min(1).optional()
+    host: z.string().min(1).optional(),
+    maxBodyBytes: z.number().int().min(1).optional()
   }),
   collections: z.array(collectionSchema),
+  localization: localizationSchema.optional(),
   telemetry: z.object({
     enabled: z.boolean(),
     endpoint: z.string().min(1),
@@ -215,6 +270,12 @@ const configSchema = z.object({
   media: z.object({
     uploadDir: z.string().min(1),
     maxUploadBytes: z.number().int().min(1).optional()
+  }).optional(),
+  scheduledPublish: z.object({
+    enabled: z.boolean().optional(),
+    // Each check is one UPDATE per drafts collection; under a second is a busy loop. Over a day
+    // is not a schedule, and Node runs a delay above 2^31-1 ms (about 24.8 days) every 1 ms.
+    intervalMs: z.number().int().min(1000).max(86_400_000).optional()
   }).optional()
 })
 
@@ -267,9 +328,11 @@ export function defineConfig (config: ValenceConfig): Result<ResolvedValenceConf
     },
     server: {
       port: data.server.port,
-      host: data.server.host ?? '0.0.0.0'
+      host: data.server.host ?? '0.0.0.0',
+      maxBodyBytes: data.server.maxBodyBytes ?? DEFAULT_ACTION_MAX_BODY_BYTES
     },
     collections: config.collections,
+    localization: data.localization,
     telemetry: data.telemetry
       ? {
           enabled: data.telemetry.enabled,
@@ -294,7 +357,8 @@ export function defineConfig (config: ValenceConfig): Result<ResolvedValenceConf
     onServer,
     routes,
     stores,
-    graphql
+    graphql,
+    scheduledPublish: resolveScheduledPublish(data.scheduledPublish)
   }
 
   return ok(resolved)

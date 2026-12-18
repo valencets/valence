@@ -103,25 +103,35 @@ export function generateHomePage (): string {
     <ul id="posts-list"></ul>
   </section>
 
-  <script type="module">
-    const res = await fetch('/api/posts')
-    if (res.ok) {
-      const posts = await res.json()
-      const list = document.getElementById('posts-list')
-      for (const post of posts) {
-        const li = document.createElement('li')
-        li.className = 'post-card'
-        const h3 = document.createElement('h3')
-        h3.textContent = post.title ?? ''
-        const time = document.createElement('time')
-        time.textContent = post.publishedAt ?? ''
-        li.appendChild(h3)
-        li.appendChild(time)
-        list.appendChild(li)
-      }
-    }
-  </script>
+  <!-- External, not inline: the default CSP (script-src 'self') blocks inline scripts. -->
+  <script type="module" src="/js/home.js"></script>
 </body>
 </html>
+`
+}
+
+/** Served from public/js/home.js. GET /api/posts answers a paginated
+ *  envelope ({ docs, totalDocs, ... }) with snake_case system columns. */
+export function generateHomeScript (): string {
+  return `const res = await fetch('/api/posts?sort=created_at&dir=desc&limit=10')
+if (res.ok) {
+  const { docs } = await res.json()
+  const list = document.getElementById('posts-list')
+  for (const post of docs) {
+    const li = document.createElement('li')
+    li.className = 'post-card'
+    const h3 = document.createElement('h3')
+    const link = document.createElement('a')
+    link.href = '/posts/' + encodeURIComponent(post.id)
+    link.textContent = post.title ?? ''
+    h3.appendChild(link)
+    const time = document.createElement('time')
+    const date = post.publishedAt ?? post.created_at
+    time.textContent = date ? new Date(date).toLocaleDateString() : ''
+    li.appendChild(h3)
+    li.appendChild(time)
+    list.appendChild(li)
+  }
+}
 `
 }

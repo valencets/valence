@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { seoPlugin } from '../seo-plugin.js'
 import type { CmsConfig } from '@valencets/cms'
-import type { GroupFieldConfig, TextFieldConfig, TextareaFieldConfig, BooleanFieldConfig } from '@valencets/cms'
+import type { HookArgs, HookData, GroupFieldConfig, TextFieldConfig, TextareaFieldConfig, BooleanFieldConfig } from '@valencets/cms'
 
 const makeConfig = (collections: CmsConfig['collections']): CmsConfig => ({
   db: {} as CmsConfig['db'],
@@ -130,41 +130,54 @@ describe('seoPlugin', () => {
       expect(posts?.hooks?.afterRead).toBeUndefined()
     })
 
-    it('auto-generates metaTitle from titleField when metaTitle is absent', async () => {
+    const autoTitleHook = (suffix?: string) => {
       const config = makeConfig([
         { slug: 'posts', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
       ])
-      const result = seoPlugin({ collections: 'all', titleField: 'title' })(config)
-      const posts = result.collections.find(c => c.slug === 'posts')
-      const hook = posts?.hooks?.beforeChange?.[0]
-      const hookResult = await hook?.({ data: { title: 'My Post', 'seo.metaTitle': undefined } })
-      expect(hookResult?.['seo.metaTitle']).toBe('My Post')
+      const defaults = suffix === undefined ? undefined : { metaTitleSuffix: suffix }
+      const result = seoPlugin({ collections: 'all', titleField: 'title', defaults })(config)
+      const hook = result.collections.find(c => c.slug === 'posts')?.hooks?.beforeChange?.[0]
+      if (hook === undefined) return () => Promise.resolve(undefined)
+      return (data: HookData, id?: string) => Promise.resolve(hook({ data, id, collection: 'posts' }))
+    }
+
+    it('fills seo.metaTitle from titleField on create when no seo is sent', async () => {
+      const out = await autoTitleHook()({ title: 'My Post' })
+      expect(out?.seo).toEqual({ metaTitle: 'My Post' })
+      expect(out).not.toHaveProperty(['seo.metaTitle'])
     })
 
     it('appends metaTitleSuffix to generated title', async () => {
-      const config = makeConfig([
-        { slug: 'posts', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
-      ])
-      const result = seoPlugin({
-        collections: 'all',
-        titleField: 'title',
-        defaults: { metaTitleSuffix: ' | My Site' }
-      })(config)
-      const posts = result.collections.find(c => c.slug === 'posts')
-      const hook = posts?.hooks?.beforeChange?.[0]
-      const hookResult = await hook?.({ data: { title: 'My Post', 'seo.metaTitle': undefined } })
-      expect(hookResult?.['seo.metaTitle']).toBe('My Post | My Site')
+      const out = await autoTitleHook(' | My Site')({ title: 'My Post' })
+      expect(out?.seo).toEqual({ metaTitle: 'My Post | My Site' })
+    })
+
+    it('fills an empty metaTitle and keeps the rest of the seo group', async () => {
+      const out = await autoTitleHook()({ title: 'My Post', seo: { metaTitle: '', metaDescription: 'About it', noIndex: false } }, 'p1')
+      expect(out?.seo).toEqual({ metaTitle: 'My Post', metaDescription: 'About it', noIndex: false })
     })
 
     it('does not override existing metaTitle', async () => {
-      const config = makeConfig([
-        { slug: 'posts', timestamps: true, fields: [{ type: 'text', name: 'title' }] }
-      ])
-      const result = seoPlugin({ collections: 'all', titleField: 'title' })(config)
-      const posts = result.collections.find(c => c.slug === 'posts')
-      const hook = posts?.hooks?.beforeChange?.[0]
-      const hookResult = await hook?.({ data: { title: 'My Post', 'seo.metaTitle': 'Custom Title' } })
-      expect(hookResult?.['seo.metaTitle']).toBe('Custom Title')
+      const out = await autoTitleHook()({ title: 'My Post', seo: { metaTitle: 'Custom Title' } })
+      expect(out?.seo).toEqual({ metaTitle: 'Custom Title' })
+    })
+
+    it('leaves an update without seo alone, so the stored group is not replaced', async () => {
+      const data = { title: 'Renamed' }
+      const out = await autoTitleHook()(data, 'p1')
+      expect(out).toEqual(data)
+    })
+
+    it('cuts the generated title to the field\'s 60 characters', async () => {
+      const out = await autoTitleHook(' | My Site')({ title: 'x'.repeat(58) })
+      const seo = out?.seo
+      const metaTitle = typeof seo === 'object' && seo !== null && !Array.isArray(seo) ? seo.metaTitle : undefined
+      expect(metaTitle).toHaveLength(60)
+    })
+
+    it('leaves data alone when the title is missing', async () => {
+      const out = await autoTitleHook()({ body: 'text' })
+      expect(out).toEqual({ body: 'text' })
     })
   })
 
@@ -205,7 +218,7 @@ describe('seoPlugin', () => {
     })
 
     it('preserves existing collection hooks', async () => {
-      const existingHook = async ({ data }: { data: Record<string, string | number | boolean | null | readonly string[] | readonly number[] | undefined> }) => ({ ...data, processed: true })
+      const existingHook = async ({ data }: HookArgs) => ({ ...data, processed: true })
       const config = makeConfig([
         {
           slug: 'posts',

@@ -1,4 +1,3 @@
-import { execSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import postgres from 'postgres'
@@ -19,12 +18,27 @@ let superuserPool: DbPool | undefined
 let setupPromise: Promise<void> | undefined
 let refCount = 0
 
-function isPostgresRunning (): boolean {
-  const result = execSync(
-    `pg_isready -h "${TEST_PG_HOST}" -p "${TEST_PG_PORT}" -U "${TEST_PG_USER}" 2>&1 || true`,
-    { encoding: 'utf-8' }
-  )
-  return result.includes('accepting connections')
+interface ProbeTarget {
+  readonly host?: string
+  readonly port?: number
+}
+
+// Probes with a real connection instead of shelling out to pg_isready, so the suite
+// runs on machines that have Postgres in a container and no libpq tools installed.
+export async function isPostgresReachable (target: ProbeTarget = {}): Promise<boolean> {
+  const probe = postgres({
+    host: target.host ?? TEST_PG_HOST,
+    port: target.port ?? TEST_PG_PORT,
+    username: TEST_PG_USER,
+    password: TEST_PG_PASSWORD,
+    database: 'postgres',
+    max: 1,
+    connect_timeout: 3,
+    onnotice: () => {}
+  })
+  const reachable = await probe`SELECT 1`.then(() => true, () => false)
+  await probe.end({ timeout: 1 })
+  return reachable
 }
 
 export function getAppPool (): DbPool {
@@ -38,7 +52,7 @@ export function getSuperuserPool (): DbPool {
 }
 
 async function doSetup (): Promise<void> {
-  if (!isPostgresRunning()) {
+  if (!(await isPostgresReachable())) {
     throw new Error('PostgreSQL is not running. Start it before running integration tests.')
   }
 

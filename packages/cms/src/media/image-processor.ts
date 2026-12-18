@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import type { OutputInfo, Sharp } from 'sharp'
 import { ok, err, ResultAsync } from '@valencets/resultkit'
 import type { Result } from '@valencets/resultkit'
 import type { CmsError } from '../schema/types.js'
@@ -27,10 +28,10 @@ function toSharpError (e: unknown): CmsError {
 }
 
 async function applyFocalPointCrop (
-  pipeline: sharp.Sharp,
+  pipeline: Sharp,
   size: ImageSize,
   focalPoint: FocalPoint
-): Promise<Result<sharp.Sharp, CmsError>> {
+): Promise<Result<Sharp, CmsError>> {
   const metaResult = await ResultAsync.fromPromise(
     pipeline.metadata(),
     toSharpError
@@ -69,7 +70,7 @@ async function buildPipeline (
   inputBuffer: Buffer,
   size: ImageSize,
   focalPoint: FocalPoint | undefined
-): Promise<Result<sharp.Sharp, CmsError>> {
+): Promise<Result<Sharp, CmsError>> {
   const fit = size.fit ?? 'cover'
 
   if (focalPoint && fit === 'cover') {
@@ -88,7 +89,7 @@ async function buildPipeline (
 function toProcessedImage (
   name: string,
   outputBuffer: Buffer,
-  info: sharp.OutputInfo
+  info: OutputInfo
 ): ProcessedImage {
   return {
     name,

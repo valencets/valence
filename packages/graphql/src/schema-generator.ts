@@ -32,6 +32,7 @@ import type {
 } from '@valencets/cms'
 import { flattenFields } from '@valencets/cms'
 import { buildCollectionResolvers } from './resolver-builder.js'
+import type { CollectionResolverOptions } from './resolver-builder.js'
 
 export function singularize (slug: string): string {
   if (slug.endsWith('ies')) return slug.slice(0, -3) + 'y'
@@ -64,11 +65,22 @@ class TypeRegistry {
   }
 }
 
+// Named types are prefixed with the owning collection type (and parent field path) so
+// two collections with a `status` select or a `meta` group get separate types.
+interface TypeScope {
+  readonly registry: TypeRegistry
+  readonly prefix: string
+}
+
+function childScope (scope: TypeScope, fieldName: string): TypeScope {
+  return { registry: scope.registry, prefix: `${scope.prefix}_${fieldName}` }
+}
+
 // --- Field-to-type resolvers using the registry ---
 
-function buildSelectEnumType (field: SelectFieldConfig, registry: TypeRegistry): GraphQLEnumType {
-  const enumName = `${field.name}_enum`
-  return registry.getOrCreate(enumName, () =>
+function buildSelectEnumType (field: SelectFieldConfig, scope: TypeScope): GraphQLEnumType {
+  const enumName = `${scope.prefix}_${field.name}_enum`
+  return scope.registry.getOrCreate(enumName, () =>
     new GraphQLEnumType({
       name: enumName,
       values: Object.fromEntries(
@@ -78,31 +90,33 @@ function buildSelectEnumType (field: SelectFieldConfig, registry: TypeRegistry):
   ) as GraphQLEnumType
 }
 
-function buildGroupObjectType (field: GroupFieldConfig, registry: TypeRegistry): GraphQLObjectType {
-  const typeName = `${field.name}_group`
-  return registry.getOrCreate(typeName, () =>
+function buildGroupObjectType (field: GroupFieldConfig, scope: TypeScope): GraphQLObjectType {
+  const typeName = `${scope.prefix}_${field.name}_group`
+  const inner = childScope(scope, field.name)
+  return scope.registry.getOrCreate(typeName, () =>
     new GraphQLObjectType({
       name: typeName,
       fields: () => Object.fromEntries(
-        field.fields.map(child => [child.name, { type: resolveOutputType(child, registry) }])
+        field.fields.map(child => [child.name, { type: resolveOutputType(child, inner) }])
       )
     })
   ) as GraphQLObjectType
 }
 
-function buildArrayItemType (field: ArrayFieldConfig, registry: TypeRegistry): GraphQLObjectType {
-  const typeName = `${field.name}_item`
-  return registry.getOrCreate(typeName, () =>
+function buildArrayItemType (field: ArrayFieldConfig, scope: TypeScope): GraphQLObjectType {
+  const typeName = `${scope.prefix}_${field.name}_item`
+  const inner = childScope(scope, field.name)
+  return scope.registry.getOrCreate(typeName, () =>
     new GraphQLObjectType({
       name: typeName,
       fields: () => Object.fromEntries(
-        field.fields.map(child => [child.name, { type: resolveOutputType(child, registry) }])
+        field.fields.map(child => [child.name, { type: resolveOutputType(child, inner) }])
       )
     })
   ) as GraphQLObjectType
 }
 
-type OutputTypeResolver = (field: FieldConfig, registry: TypeRegistry) => GraphQLOutputType
+type OutputTypeResolver = (field: FieldConfig, scope: TypeScope) => GraphQLOutputType
 
 const OUTPUT_TYPE_MAP: { [K in FieldConfig['type']]: OutputTypeResolver } = {
   text: () => GraphQLString,
@@ -113,11 +127,11 @@ const OUTPUT_TYPE_MAP: { [K in FieldConfig['type']]: OutputTypeResolver } = {
     return f.hasDecimals === true ? GraphQLFloat : GraphQLInt
   },
   boolean: () => GraphQLBoolean,
-  select: (field, registry) => buildSelectEnumType(field as SelectFieldConfig, registry),
-  multiselect: (field, registry) => {
+  select: (field, scope) => buildSelectEnumType(field as SelectFieldConfig, scope),
+  multiselect: (field, scope) => {
     const enumType = buildSelectEnumType(
       { ...field as MultiselectFieldConfig, type: 'select' },
-      registry
+      scope
     )
     return new GraphQLList(enumType)
   },
@@ -125,23 +139,23 @@ const OUTPUT_TYPE_MAP: { [K in FieldConfig['type']]: OutputTypeResolver } = {
   slug: () => GraphQLString,
   media: () => GraphQLString,
   relation: () => GraphQLString,
-  group: (field, registry) => buildGroupObjectType(field as GroupFieldConfig, registry),
+  group: (field, scope) => buildGroupObjectType(field as GroupFieldConfig, scope),
   email: () => GraphQLString,
   url: () => GraphQLString,
   password: () => GraphQLString,
   json: () => GraphQLString,
   color: () => GraphQLString,
-  array: (field, registry) => {
-    const itemType = buildArrayItemType(field as ArrayFieldConfig, registry)
+  array: (field, scope) => {
+    const itemType = buildArrayItemType(field as ArrayFieldConfig, scope)
     return new GraphQLList(itemType)
   },
-  blocks: (field) => {
+  blocks: (field, scope) => {
     const f = field as BlocksFieldConfig
     const firstBlock = f.blocks[0]
     if (firstBlock === undefined) return new GraphQLList(GraphQLString)
     // Inline block type — not cached since block types are per-field
     const blockType = new GraphQLObjectType({
-      name: `${f.name}_${firstBlock.slug}_block`,
+      name: `${scope.prefix}_${f.name}_${firstBlock.slug}_block`,
       fields: () => Object.fromEntries(
         firstBlock.fields.map(child => [child.name, { type: GraphQLString }])
       )
@@ -156,42 +170,46 @@ const OUTPUT_TYPE_MAP: { [K in FieldConfig['type']]: OutputTypeResolver } = {
   collapsible: () => GraphQLString
 }
 
-function resolveOutputType (field: FieldConfig, registry: TypeRegistry): GraphQLOutputType {
+function resolveOutputType (field: FieldConfig, scope: TypeScope): GraphQLOutputType {
   const resolver = OUTPUT_TYPE_MAP[field.type]
-  return resolver(field, registry)
+  return resolver(field, scope)
 }
 
 // --- Input type resolver ---
 
-function resolveInputType (field: FieldConfig, registry: TypeRegistry): GraphQLInputType {
+function resolveInputType (field: FieldConfig, scope: TypeScope): GraphQLInputType {
   // Complex output-only types fall back to GraphQLString for input
   const stringInputTypes = new Set<FieldConfig['type']>(['group', 'array', 'blocks'])
   if (stringInputTypes.has(field.type)) return GraphQLString
 
   // select/multiselect enums are valid input types — reuse via registry
   if (field.type === 'select') {
-    return buildSelectEnumType(field as SelectFieldConfig, registry)
+    return buildSelectEnumType(field as SelectFieldConfig, scope)
   }
   if (field.type === 'multiselect') {
     const enumType = buildSelectEnumType(
       { ...field as MultiselectFieldConfig, type: 'select' },
-      registry
+      scope
     )
     return new GraphQLList(enumType)
   }
 
   // All remaining types map to scalars
-  return resolveOutputType(field, registry) as GraphQLInputType
+  return resolveOutputType(field, scope) as GraphQLInputType
 }
 
+/** `partial`: every field optional, for an update that sends only what it changes. */
 function buildInputFields (
   fields: readonly FieldConfig[],
-  registry: TypeRegistry
+  scope: TypeScope,
+  partial = false
 ): GraphQLInputFieldConfigMap {
   const result: GraphQLInputFieldConfigMap = {}
   for (const field of fields) {
-    const inputType = resolveInputType(field, registry)
-    const wrapped = field.required === true
+    const inputType = resolveInputType(field, scope)
+    // The Local API fills a left-out field from its default (never a password's)
+    const hasDefault = field.defaultValue !== undefined && field.defaultValue !== null && field.type !== 'password'
+    const wrapped = field.required === true && !hasDefault && !partial
       ? new GraphQLNonNull(inputType)
       : inputType
     result[field.name] = { type: wrapped }
@@ -204,13 +222,23 @@ function buildInputFields (
 interface CollectionTypes {
   readonly objectType: GraphQLObjectType
   readonly inputType: GraphQLInputObjectType
+  readonly updateInputType: GraphQLInputObjectType
   readonly config: CollectionConfig
+}
+
+// A json field is a String, but the Local API reads its JSONB column as the value itself:
+// an object or array goes out as its JSON text, which a String can carry
+function jsonTextResolver (name: string): GraphQLFieldResolver<unknown, unknown> {
+  return (source) => {
+    const value = (source as { readonly [key: string]: unknown } | null)?.[name]
+    return value === null || value === undefined || typeof value === 'string' ? value : JSON.stringify(value)
+  }
 }
 
 function buildObjectFields (
   config: CollectionConfig,
   typeMap: Map<string, CollectionTypes>,
-  registry: TypeRegistry
+  scope: TypeScope
 ): GraphQLFieldConfigMap<unknown, unknown> {
   const result: GraphQLFieldConfigMap<unknown, unknown> = {
     id: { type: GraphQLString }
@@ -224,8 +252,10 @@ function buildObjectFields (
         ? related.objectType
         : GraphQLString
       result[field.name] = { type: resolvedType }
+    } else if (field.type === 'json') {
+      result[field.name] = { type: GraphQLString, resolve: jsonTextResolver(field.name) }
     } else {
-      result[field.name] = { type: resolveOutputType(field, registry) }
+      result[field.name] = { type: resolveOutputType(field, scope) }
     }
   }
 
@@ -245,18 +275,25 @@ function buildCollectionTypes (
 
   for (const config of collections) {
     const typeName = getTypeName(config.slug)
+    const scope: TypeScope = { registry, prefix: typeName }
 
     const objectType: GraphQLObjectType = new GraphQLObjectType({
       name: typeName,
-      fields: () => buildObjectFields(config, typeMap, registry)
+      fields: () => buildObjectFields(config, typeMap, scope)
     })
 
     const inputType = new GraphQLInputObjectType({
       name: `${typeName}Input`,
-      fields: () => buildInputFields(flattenFields(config.fields), registry)
+      fields: () => buildInputFields(flattenFields(config.fields), scope)
     })
 
-    typeMap.set(config.slug, { objectType, inputType, config })
+    // The Local API checks only the fields an update sends, so none is required here
+    const updateInputType = new GraphQLInputObjectType({
+      name: `${typeName}UpdateInput`,
+      fields: () => buildInputFields(flattenFields(config.fields), scope, true)
+    })
+
+    typeMap.set(config.slug, { objectType, inputType, updateInputType, config })
   }
 
   return typeMap
@@ -305,7 +342,8 @@ function buildQueryFields (
       {
         type: objectType,
         args: {
-          id: { type: new GraphQLNonNull(GraphQLString) }
+          id: { type: new GraphQLNonNull(GraphQLString) },
+          locale: { type: GraphQLString }
         }
       },
       collectionResolvers?.[singular]
@@ -326,7 +364,7 @@ function buildMutationFields (
 ): GraphQLFieldConfigMap<unknown, unknown> {
   const fields: GraphQLFieldConfigMap<unknown, unknown> = {}
 
-  for (const [slug, { objectType, inputType }] of typeMap) {
+  for (const [slug, { objectType, inputType, updateInputType }] of typeMap) {
     const singular = singularize(slug)
     const typeName = capitalize(singular)
     const collectionMutations = resolverMap?.[slug]
@@ -335,7 +373,8 @@ function buildMutationFields (
       {
         type: objectType,
         args: {
-          data: { type: new GraphQLNonNull(inputType) }
+          data: { type: new GraphQLNonNull(inputType) },
+          locale: { type: GraphQLString }
         }
       },
       collectionMutations?.[`create${typeName}`]
@@ -346,7 +385,8 @@ function buildMutationFields (
         type: objectType,
         args: {
           id: { type: new GraphQLNonNull(GraphQLString) },
-          data: { type: new GraphQLNonNull(inputType) }
+          data: { type: new GraphQLNonNull(updateInputType) },
+          locale: { type: GraphQLString }
         }
       },
       collectionMutations?.[`update${typeName}`]
@@ -370,7 +410,8 @@ function buildMutationFields (
 
 export function generateGraphQLSchema (
   collections: readonly CollectionConfig[],
-  api?: LocalApi
+  api?: LocalApi,
+  options?: CollectionResolverOptions
 ): GraphQLSchema {
   const typeMap = buildCollectionTypes(collections)
 
@@ -378,7 +419,7 @@ export function generateGraphQLSchema (
   let mutationResolverMap: Record<string, ResolverRecord> | undefined
 
   if (api !== undefined) {
-    const collectionResolvers = buildCollectionResolvers(api, collections)
+    const collectionResolvers = buildCollectionResolvers(api, collections, options)
     queryResolverMap = {}
     mutationResolverMap = {}
     for (const [slug, resolvers] of Object.entries(collectionResolvers)) {

@@ -7,14 +7,16 @@ telemetry, graphql, core, db together for a user project. Repo-wide rules: root 
 
 ```
 src/
-├── cli.ts               # command dispatch: init/dev/start/migrate/build/user:create/learn/telemetry:aggregate
+├── cli.ts               # command dispatch: init/dev/start/migrate/migrate:generate/build/user:create/learn/telemetry:aggregate
+├── migrate-generate.ts  # migrate:generate: read the DB's columns, plan with cms generateSchemaSyncSql, write NNN-<name>.sql
 │                        # runDev (~line 508) and runStart (~line 872) contain the HTTP request pipeline
 ├── define-config.ts     # ValenceConfig/ResolvedValenceConfig + Zod validation; functions (routes, onServer,
 │                        # store mutations) are extracted before validation and re-attached after
 ├── config-loader.ts     # loads valence.config.ts via tsx loader; loadEnvConfig for .env
 ├── config-template.ts   # generated valence.config.ts + CMS_SECRET minting for init
-├── init-steps.ts        # wizard flags (--yes, --no-install/--no-db/--no-migrate/--no-seed/--no-git), prompt queue
-├── dev-database.ts      # ensureDevDatabase (shell-free createdb)
+├── init-steps.ts        # wizard flags, prompt queue, invoking package manager, closing summary
+├── dev-database.ts      # ensureDatabase / ensureDevDatabase: CREATE DATABASE over SQL (no createdb binary)
+├── user-create.ts       # user:create prompts (piped stdin, hidden password) + INSERT with reported errors
 ├── route-generator.ts   # collection routes (list/detail) from config
 ├── route-matcher.ts     # :param matching for custom/user routes
 ├── loader.ts / action.ts# GET loaders / POST-PUT-DELETE actions: execute, serialize, inject into page HTML
@@ -40,6 +42,14 @@ custom `registerRoute` routes → user config routes (loaders/actions) → gener
 admin routes → REST routes → store routes → static `public/` (containment re-checked inline) →
 `src/pages/` (store hydration injected) → splash/404.
 
+Every body the pipeline buffers has a cap and settles when the client drops: action form posts
+`server.maxBodyBytes` (default 1 MB, `readActionBody` in action.ts), store mutations 256 KB
+(store-wiring.ts), cms REST/admin and `POST /graphql` 1 MB and media uploads 10 MB (cms `readRawBody`,
+all answer 413 over the cap). The Content-Length pre-check (10 MB,
+POST/PATCH only) is a coarse first gate, not the cap. New body readers must do the same: no
+uncapped `req.on('data')`, and a rejected read inside the async request callback is an unhandled
+rejection that stops the process.
+
 ## Store identity ladder (store-wiring.ts `resolveIdentity`)
 
 1. `cms_session` cookie validated against DB → authenticated `{ id, userId }` (required for `user` scope).
@@ -50,8 +60,10 @@ always has `CMS_SECRET`.
 
 ## Hard rules
 
-- `init` must work non-interactively (`--yes`, heredocs, CI). User answers reach child processes as
-  argv via `execFileSync` — never interpolated into a shell string.
+- `init` must work non-interactively (`--yes`, heredocs, CI). User answers never reach a shell string;
+  database names reach SQL only as quoted identifiers (`ensureDatabase`).
+- `<command> --help` prints help and returns; it must never run the command.
+- Scaffolded pages may not use inline `<script>`: the CSP is `script-src 'self'`. Page scripts go to `public/js/`.
 - Codegen never overwrites files missing the `// @generated` first line.
 - Store hydration only touches pages that reference a store (`data-store`); other pages stay byte-identical
   and must not mint session cookies.

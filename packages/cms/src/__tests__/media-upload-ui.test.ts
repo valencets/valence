@@ -26,8 +26,15 @@ describe('media field renderer', () => {
     expect(html).toContain('media-preview')
   })
 
-  it('includes data-upload-endpoint attribute', () => {
-    const html = renderFieldInput(field.media({ name: 'image', relationTo: 'media' }), '')
-    expect(html).toContain('data-upload-endpoint="/media/upload"')
+  it('names the upload collection in data-upload-endpoint', () => {
+    const html = renderFieldInput(field.media({ name: 'image', relationTo: 'assets' }), '')
+    expect(html).toContain('data-upload-endpoint="/media/upload?collection=assets"')
+  })
+
+  // #390: a required file input blocks the form on every edit, though the field already has a value.
+  it('does not require picking a file again when a required media field already has a value', () => {
+    const f = field.media({ name: 'image', relationTo: 'media', required: true })
+    expect(renderFieldInput(f, 'existing-uuid')).not.toMatch(/type="file"[^>]*required/)
+    expect(renderFieldInput(f, '')).toMatch(/type="file"[^>]*required/)
   })
 })

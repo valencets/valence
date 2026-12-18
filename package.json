@@ -21,6 +21,7 @@
     "check:patterns": "bash scripts/check-banned-patterns.sh",
     "check:tdd-sequence": "bash scripts/check-tdd-commit-sequence.sh branch",
     "check:size": "bash scripts/check-bundle-size.sh",
+    "check:docs": "node scripts/check-doc-snippets.mjs",
     "test:visual": "playwright test tests/e2e/visual/",
     "test:visual:ci": "bash scripts/run-visual-ci.sh",
     "test:perf:smoke": "k6 run tests/perf/smoke.js",
@@ -62,7 +63,7 @@
     "neostandard": "^0.13.0",
     "postgres": "^3.4.8",
     "supertest": "^7.2.2",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"
   },

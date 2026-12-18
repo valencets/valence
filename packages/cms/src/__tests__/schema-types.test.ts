@@ -6,6 +6,7 @@ describe('CmsErrorCode', () => {
   it('exposes all expected error codes', () => {
     expect(CmsErrorCode.NOT_FOUND).toBe('NOT_FOUND')
     expect(CmsErrorCode.INVALID_INPUT).toBe('INVALID_INPUT')
+    expect(CmsErrorCode.PAYLOAD_TOO_LARGE).toBe('PAYLOAD_TOO_LARGE')
     expect(CmsErrorCode.VALIDATION_FAILED).toBe('VALIDATION_FAILED')
     expect(CmsErrorCode.DUPLICATE_SLUG).toBe('DUPLICATE_SLUG')
     expect(CmsErrorCode.UNAUTHORIZED).toBe('UNAUTHORIZED')
@@ -17,8 +18,8 @@ describe('CmsErrorCode', () => {
     expect(Object.isFrozen(CmsErrorCode)).toBe(true)
   })
 
-  it('has exactly 7 codes', () => {
-    expect(Object.keys(CmsErrorCode)).toHaveLength(7)
+  it('has exactly 8 codes', () => {
+    expect(Object.keys(CmsErrorCode)).toHaveLength(8)
   })
 })
 

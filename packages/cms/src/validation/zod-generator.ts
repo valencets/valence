@@ -3,11 +3,12 @@ import { z } from 'zod'
 import type { ZodObject, ZodTypeAny } from 'zod'
 import type { FieldConfig } from '../schema/field-types.js'
 import { flattenFields } from '../schema/field-utils.js'
+import { isIsoDate, utcDateText } from './date-text.js'
 
 const FIELD_SCHEMA_MAP: Record<string, (field: FieldConfig) => ZodTypeAny> = {
   text: buildTextSchema,
   textarea: buildTextSchema,
-  richtext: buildTextSchema,
+  richtext: buildRichtextSchema,
   number: buildNumberSchema,
   boolean: buildBooleanSchema,
   select: buildSelectSchema,
@@ -26,6 +27,18 @@ const FIELD_SCHEMA_MAP: Record<string, (field: FieldConfig) => ZodTypeAny> = {
   blocks: buildBlocksSchema
 }
 
+const REQUIRED_MESSAGE = 'Required'
+
+function isBlankString (val: unknown): boolean {
+  return typeof val === 'string' && val.trim() === ''
+}
+
+// A form posts '' for an empty input. On an optional field that means "no value",
+// which is null, so an update clears the column instead of leaving it as it was.
+function blankToNull (val: unknown): unknown {
+  return isBlankString(val) ? null : val
+}
+
 function buildTextSchema (field: FieldConfig): ZodTypeAny {
   let schema = z.string()
   if ('minLength' in field && field.minLength !== undefined) {
@@ -34,18 +47,55 @@ function buildTextSchema (field: FieldConfig): ZodTypeAny {
   if ('maxLength' in field && field.maxLength !== undefined) {
     schema = schema.max(field.maxLength)
   }
+  if (field.required) {
+    return schema.refine((val) => !isBlankString(val), { message: REQUIRED_MESSAGE })
+  }
   return schema
 }
 
+// Elements that are content without any text, such as an image or a rule
+const RICHTEXT_EMBED = /<(img|video|audio|iframe|embed|object|hr)\b/i
+
+// The admin editor posts its empty document (<p></p>, <p><br></p>) when cleared, never ''
+function isBlankRichtext (val: string): boolean {
+  if (RICHTEXT_EMBED.test(val)) return false
+  // Only asks whether any text is left; the stored value is the input, unchanged
+  const text = val.split(/<[^>]*>/).join('').split(/&nbsp;|&#160;|&#xa0;/i).join(' ')
+  return text.trim() === ''
+}
+
+function buildRichtextSchema (field: FieldConfig): ZodTypeAny {
+  const schema = buildTextSchema(field)
+  if (!field.required) return schema
+  return schema.refine((val) => typeof val !== 'string' || !isBlankRichtext(val), { message: REQUIRED_MESSAGE })
+}
+
+// Postgres INTEGER bounds
+const INTEGER_MIN = -2147483648
+const INTEGER_MAX = 2147483647
+
+// Not z.coerce.number(): it turns '' and null into 0, so clearing a number saved 0.
+function toNumberInput (val: unknown): unknown {
+  if (typeof val !== 'string') return val
+  return isBlankString(val) ? null : Number(val)
+}
+
 function buildNumberSchema (field: FieldConfig): ZodTypeAny {
-  let schema = z.coerce.number()
+  let schema = z.number({
+    error: (issue) => issue.input === null || issue.input === undefined ? REQUIRED_MESSAGE : undefined
+  })
+  // Without hasDecimals the column is INTEGER: refuse a fraction here rather than in Postgres,
+  // or, for a localized field stored as JSONB, never
+  if (!('hasDecimals' in field && field.hasDecimals === true)) {
+    schema = schema.int().min(INTEGER_MIN).max(INTEGER_MAX)
+  }
   if ('min' in field && field.min !== undefined) {
     schema = schema.min(field.min)
   }
   if ('max' in field && field.max !== undefined) {
     schema = schema.max(field.max)
   }
-  return schema
+  return z.preprocess(toNumberInput, field.required ? schema : schema.nullable())
 }
 
 function buildBooleanSchema (_field: FieldConfig): ZodTypeAny {
@@ -67,14 +117,17 @@ function buildSelectSchema (field: FieldConfig): ZodTypeAny {
   return z.string()
 }
 
-function buildDateSchema (field: FieldConfig): ZodTypeAny {
-  if (field.required) {
-    return z.string().min(1)
-  }
-  return z.preprocess(
-    (val) => (typeof val === 'string' && val === '') ? undefined : val,
-    z.string().optional()
-  )
+// Code that is not a form (the Local API) may pass a Date: its UTC time, or text the check refuses
+function dateToText (val: unknown): unknown {
+  if (!(val instanceof Date)) return val
+  return Number.isNaN(val.getTime()) ? 'Invalid Date' : val.toISOString()
+}
+
+function buildDateSchema (_field: FieldConfig): ZodTypeAny {
+  return z.preprocess(dateToText, z.string()
+    .refine((val) => !isBlankString(val), { message: REQUIRED_MESSAGE, abort: true })
+    .refine(isIsoDate, { message: 'Must be an ISO 8601 date' })
+    .transform(utcDateText))
 }
 
 function buildSlugSchema (_field: FieldConfig): ZodTypeAny {
@@ -113,11 +166,19 @@ function buildPasswordSchema (field: FieldConfig): ZodTypeAny {
 
 const safeJsonParseForZod = fromThrowable(JSON.parse, () => null)
 
+// A form or REST body sends JSON text; code that is not a form (the Local API, a plugin
+// writing breadcrumbs) sends the value itself
 function buildJsonSchema (_field: FieldConfig): ZodTypeAny {
-  return z.string().refine(
-    (val) => safeJsonParseForZod(val).isOk(),
-    { message: 'Invalid JSON' }
-  )
+  return z.union([
+    z.string().refine(
+      (val) => safeJsonParseForZod(val).isOk(),
+      { message: 'Invalid JSON' }
+    ),
+    z.number().finite(),
+    z.boolean(),
+    z.array(z.unknown()),
+    z.record(z.string(), z.unknown())
+  ])
 }
 
 function buildColorSchema (_field: FieldConfig): ZodTypeAny {
@@ -170,6 +231,9 @@ function buildBlocksSchema (field: FieldConfig): ZodTypeAny {
   return schema
 }
 
+// Optional fields with no meaningful empty string: '', spaces and null all store null.
+const CLEARS_TO_NULL: ReadonlySet<string> = new Set(['date', 'select', 'relation', 'media', 'email', 'url', 'color', 'json'])
+
 function buildObjectSchema (fields: readonly FieldConfig[], wrapLocalized?: boolean): ZodObject {
   const shape: Record<string, ZodTypeAny> = {}
 
@@ -181,11 +245,17 @@ function buildObjectSchema (fields: readonly FieldConfig[], wrapLocalized?: bool
       fieldSchema = z.record(z.string(), fieldSchema)
     }
     if (!f.required) {
-      if (f.type === 'relation' || f.type === 'media' || f.type === 'email' || f.type === 'url' || f.type === 'color' || f.type === 'json' || f.type === 'password') {
+      if (CLEARS_TO_NULL.has(f.type)) {
+        fieldSchema = z.preprocess(blankToNull, fieldSchema.nullable().optional())
+      } else if (f.type === 'password') {
+        // An empty password input means "keep the current one".
         fieldSchema = z.preprocess(
           (val) => (typeof val === 'string' && val === '') ? undefined : val,
           fieldSchema.optional()
         )
+      } else if (f.type === 'boolean') {
+        // null is "no value", as on the fields above; '' is left to the form decoder
+        fieldSchema = fieldSchema.nullable().optional()
       } else {
         fieldSchema = fieldSchema.optional()
       }

@@ -1,8 +1,14 @@
 import { escapeHtml } from './escape.js'
+import { formatDateValue, formatTimestamp } from './format-date.js'
 
+// Timestamp and date columns come back from Postgres as Date objects
 interface RecentItem {
   readonly id: string
-  readonly [key: string]: string | number | boolean | null
+  readonly [key: string]: string | number | boolean | Date | null
+}
+
+function cellText (value: string | number | boolean | Date | null | undefined): string {
+  return value instanceof Date ? formatDateValue(value) : String(value ?? '')
 }
 
 export interface CollectionStat {
@@ -29,8 +35,8 @@ export function renderDashboard (data: DashboardData): string {
   for (const s of visible) {
     for (const item of s.recent) {
       const keys = Object.keys(item).filter(k => k !== 'id' && k !== 'created_at' && k !== 'updated_at' && k !== 'deleted_at')
-      const label = keys.length > 0 ? String(item[keys[0]!] ?? '') : String(item.id)
-      const created = item.created_at != null ? String(item.created_at) : ''
+      const label = keys.length > 0 ? cellText(item[keys[0]!]) : String(item.id)
+      const created = item.created_at instanceof Date || typeof item.created_at === 'string' ? formatTimestamp(item.created_at) : ''
       allRecent.push({ collection: s.label, slug: s.slug, label, created })
     }
   }

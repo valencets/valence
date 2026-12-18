@@ -37,6 +37,21 @@ describe('defineConfig', () => {
     expect(resolved.server.host).toBe('0.0.0.0')
   })
 
+  it('resolved config caps action form posts at 1 MB by default', () => {
+    const resolved = defineConfig(minimalConfig).unwrap()
+    expect(resolved.server.maxBodyBytes).toBe(1_048_576)
+  })
+
+  it('keeps a configured server.maxBodyBytes', () => {
+    const resolved = defineConfig({ ...minimalConfig, server: { port: 3000, maxBodyBytes: 4096 } }).unwrap()
+    expect(resolved.server.maxBodyBytes).toBe(4096)
+  })
+
+  it('returns Err for a server.maxBodyBytes below 1', () => {
+    const result = defineConfig({ ...minimalConfig, server: { port: 3000, maxBodyBytes: 0 } })
+    expect(result.isErr()).toBe(true)
+  })
+
   it('returns Err for missing db', () => {
     const result = defineConfig({ server: { port: 3000 }, collections: [] } as never)
     expect(result.isErr()).toBe(true)
@@ -367,5 +382,30 @@ describe('defineConfig stores', () => {
   it('backward compat: defineConfig without stores still works', () => {
     const result = defineConfig(minimalConfig)
     expect(result.isOk()).toBe(true)
+  })
+})
+
+describe('defineConfig scheduledPublish', () => {
+  it('is on by default and checks every minute', () => {
+    const resolved = defineConfig(minimalConfig).unwrap()
+    expect(resolved.scheduledPublish).toEqual({ enabled: true, intervalMs: 60_000 })
+  })
+
+  it('keeps an opt-out and a configured interval', () => {
+    const resolved = defineConfig({ ...minimalConfig, scheduledPublish: { enabled: false, intervalMs: 5_000 } }).unwrap()
+    expect(resolved.scheduledPublish).toEqual({ enabled: false, intervalMs: 5_000 })
+  })
+
+  it('returns Err for an interval below one second', () => {
+    const result = defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: 10 } })
+    expect(result.isErr()).toBe(true)
+  })
+
+  // Node runs a setInterval delay above 2^31-1 ms (about 24.8 days) every 1 ms instead
+  it('returns Err for an interval above one day', () => {
+    const thirtyDays = 30 * 24 * 60 * 60 * 1000
+    expect(defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: thirtyDays } }).isErr()).toBe(true)
+    expect(defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: 86_400_001 } }).isErr()).toBe(true)
+    expect(defineConfig({ ...minimalConfig, scheduledPublish: { intervalMs: 86_400_000 } }).isOk()).toBe(true)
   })
 })

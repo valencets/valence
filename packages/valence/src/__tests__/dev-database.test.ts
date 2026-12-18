@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toDevDbConfig, ensureDevDatabase } from '../dev-database.js'
+import { toDevDbConfig, ensureDevDatabase, ensureDatabase } from '../dev-database.js'
 import type { DbConfig } from '@valencets/db'
 
 const baseConfig: DbConfig = {
@@ -116,5 +116,44 @@ describe('ensureDevDatabase', () => {
     })
 
     expect(closed).toBe(true)
+  })
+})
+
+describe('ensureDatabase', () => {
+  function poolWith (unsafe: (sql: string) => Promise<unknown>, seen?: DbConfig[]): Parameters<typeof ensureDatabase>[1] {
+    return {
+      createPool: ((config: DbConfig) => { seen?.push(config); return { sql: { unsafe } } }) as Parameters<typeof ensureDatabase>[1]['createPool'],
+      closePool: (async () => {}) as Parameters<typeof ensureDatabase>[1]['closePool']
+    }
+  }
+
+  it('creates the named database over SQL, so no createdb binary is needed', async () => {
+    const statements: string[] = []
+    const seen: DbConfig[] = []
+    const outcome = await ensureDatabase(baseConfig, poolWith(async (sql) => { statements.push(sql); return [] }, seen))
+    expect(outcome.status).toBe('created')
+    expect(seen[0]!.database).toBe('postgres')
+    expect(statements).toEqual(['CREATE DATABASE "my_indie_web"'])
+  })
+
+  it('reports an existing database as fine, not as a failure', async () => {
+    const outcome = await ensureDatabase(baseConfig, poolWith(async () => {
+      throw Object.assign(new Error('database "my_indie_web" already exists'), { code: '42P04' })
+    }))
+    expect(outcome.status).toBe('exists')
+  })
+
+  it('reports a connection failure with its reason', async () => {
+    const outcome = await ensureDatabase(baseConfig, poolWith(async () => {
+      throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' })
+    }))
+    expect(outcome.status).toBe('failed')
+    expect(outcome.message).toContain('ECONNREFUSED')
+  })
+
+  it('quotes the name so a stray double quote cannot break out of the identifier', async () => {
+    const statements: string[] = []
+    await ensureDatabase({ ...baseConfig, database: 'a"b' }, poolWith(async (sql) => { statements.push(sql); return [] }))
+    expect(statements).toEqual(['CREATE DATABASE "a""b"'])
   })
 })

@@ -14,7 +14,7 @@ describe('CI workflow contract', () => {
   })
 
   it('makes the CI gate depend on the actual e2e shard job', () => {
-    expect(workflow).toContain('needs: [unit, integration, e2e, e2e-merge-report, contracts, coverage, security]')
+    expect(workflow).toContain('needs: [lint, build, unit, integration, e2e, e2e-merge-report, contracts, api-review]')
     expect(workflow).toContain(e2eEnvBinding)
   })
 })

@@ -2,14 +2,19 @@ import { ResultAsync } from '@valencets/resultkit'
 import { themeManager, ThemeMode, createTokenSheet } from '@valencets/ui'
 import overrideCss from '../styles/km-overrides.css'
 import { initBlocksFields } from './blocks-client.js'
+import { initMediaUploads } from './media-upload-client.js'
+import { initListControls } from './list-controls-client.js'
+import { initArrayFields } from './array-field-client.js'
+import { loadUiComponents } from './ui-loader-client.js'
 
 // Kinetic Monolith: set dark theme + overrides BEFORE registering components
 // so elements adopt the correct sheet on first connect
 themeManager.setTheme(ThemeMode.Dark)
 themeManager.applyOverrides(createTokenSheet(overrideCss))
 
-// Lazy-load component registration — FOUC CSS hides :not(:defined) until upgrade
-ResultAsync.fromPromise(import('@valencets/ui').then(({ registerAll }) => registerAll()), () => undefined)
+// Lazy-load component registration — FOUC CSS hides :not(:defined) until upgrade,
+// so a failure is logged and shown instead of leaving blank forms
+loadUiComponents(() => import('@valencets/ui'), document)
 
 // Lazy-load Tiptap only when richtext editors exist on the page
 async function loadAndInitEditors (): Promise<void> {
@@ -22,6 +27,7 @@ if (document.querySelector('.richtext-editor')) {
   ResultAsync.fromPromise(loadAndInitEditors(), () => undefined)
 }
 initBlocksFields()
+initArrayFields(document)
 
 // Login form reactive bindings — lazy-load to keep first-flight bundle small
 const loginForm = document.querySelector<HTMLFormElement>('form[action="/admin/login"]')
@@ -69,46 +75,7 @@ if (conditionalForm) {
 }
 
 // Wire up media upload fields
-const mediaUploads = document.querySelectorAll<HTMLElement>('.media-drop-zone')
-for (const wrap of mediaUploads) {
-  const endpoint = wrap.getAttribute('data-upload-endpoint')
-  const fileInput = wrap.querySelector<HTMLInputElement>('input[type="file"]')
-  const hiddenInput = wrap.querySelector<HTMLInputElement>('input[type="hidden"]')
-  const preview = wrap.querySelector<HTMLElement>('.media-preview')
-  if (!endpoint || !fileInput || !hiddenInput) continue
-  fileInput.addEventListener('change', () => {
-    const file = fileInput.files?.[0]
-    if (!file) return
-    const formData = new FormData()
-    formData.append('file', file)
-    const upload = async (): Promise<void> => {
-      const res = await fetch(endpoint, { method: 'POST', body: formData })
-      const json = await res.json() as { filename?: string; id?: string }
-      const value = json.id ?? json.filename ?? ''
-      hiddenInput.value = value
-      if (preview) {
-        if (file.type.startsWith('image/')) {
-          const img = document.createElement('img')
-          img.src = `/media/${encodeURIComponent(value)}`
-          img.alt = ''
-          preview.replaceChildren(img)
-        } else {
-          const span = document.createElement('span')
-          span.textContent = file.name
-          preview.replaceChildren(span)
-        }
-      }
-    }
-    ResultAsync.fromPromise(upload(), () => undefined).match(
-      () => undefined,
-      () => {
-        if (preview) {
-          const span = document.createElement('span')
-          span.style.color = 'var(--val-color-error)'
-          span.textContent = 'Upload failed'
-          preview.replaceChildren(span)
-        }
-      }
-    )
-  })
-}
+initMediaUploads(document)
+
+// Filter selects, locale selector and select all on list pages
+initListControls(document)

@@ -342,6 +342,33 @@ describe('recursion guard', () => {
     // Values stabilized at some point under the depth limit
     expect(a.peek()).toBeGreaterThan(0)
   })
+
+  it('stops a signal cycle started by a write after setup, with a warning (#383)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const x = signal(0)
+    const y = signal(0)
+    // Bounded at 10_000 so a missing guard fails the assertions instead of hanging the run
+    const d1 = effect(() => { if (x.value < 10_000) y.value = x.value + 1 })
+    const d2 = effect(() => { if (y.value < 10_000) x.value = y.value + 1 })
+    warn.mockClear()
+
+    x.value = 100
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('maximum notify depth exceeded'))
+    expect(x.peek()).toBeLessThan(10_000)
+
+    // The guard must leave the queue usable: a later, unrelated write still notifies
+    const z = signal(0)
+    const seen: number[] = []
+    const d3 = effect(() => { seen.push(z.value) })
+    z.value = 1
+    expect(seen).toEqual([0, 1])
+
+    d1()
+    d2()
+    d3()
+    warn.mockRestore()
+  })
 })
 
 describe('computed conditional deps (C2 fix)', () => {
@@ -391,6 +418,50 @@ describe('multi-signal computed propagation', () => {
 
     b.value = 5
     expect(observed).toBe(15) // 10 + 5
+  })
+})
+
+describe('glitch-free propagation (#384)', () => {
+  it('an effect reading a signal and a computed of it sees one consistent state per write', () => {
+    const a = signal(1)
+    const doubled = computed(() => a.value * 2)
+    const seen: string[] = []
+    const dispose = effect(() => { seen.push(`a=${a.value} doubled=${doubled.value}`) })
+
+    a.value = 2
+
+    expect(seen).toEqual(['a=1 doubled=2', 'a=2 doubled=4'])
+    dispose()
+  })
+
+  it('stays consistent through a chain of computeds', () => {
+    const a = signal(1)
+    const b = computed(() => a.value + 1)
+    const c = computed(() => b.value * 10)
+    const seen: string[] = []
+    const dispose = effect(() => { seen.push(`${a.value}/${b.value}/${c.value}`) })
+
+    a.value = 5
+
+    expect(seen).toEqual(['1/2/20', '5/6/60'])
+    dispose()
+  })
+
+  it('a computed read inside batch() reflects writes made earlier in the batch', () => {
+    const a = signal(1)
+    const doubled = computed(() => a.value * 2)
+    let observed = 0
+    const dispose = effect(() => { observed = doubled.value })
+    let inside = 0
+
+    batch(() => {
+      a.value = 3
+      inside = doubled.value
+    })
+
+    expect(inside).toBe(6)
+    expect(observed).toBe(6)
+    dispose()
   })
 })
 

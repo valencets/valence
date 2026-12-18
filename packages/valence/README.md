@@ -49,13 +49,14 @@ export default defineConfig({
       labels: { singular: 'Post', plural: 'Posts' },
       versions: { drafts: true },
       hooks: {
-        afterChange: [({ doc }) => console.log('saved', doc.id)]
+        afterChange: [({ id }) => { console.log('saved', id); return undefined }]
       },
       fields: [
         field.text({ name: 'title', required: true }),
         field.slug({ name: 'slug', slugFrom: 'title', unique: true }),
         field.richtext({ name: 'body' }),
         field.tabs({
+          name: 'sections',
           tabs: [
             {
               label: 'Details',
@@ -83,7 +84,8 @@ export default defineConfig({
         field.select({
           name: 'role',
           defaultValue: 'editor',
-          access: { update: ({ user }) => user.role === 'admin' },
+          // Field access gets { req, id, data }; this makes role fixed after creation
+          access: { update: () => false },
           options: [
             { label: 'Admin', value: 'admin' },
             { label: 'Editor', value: 'editor' }
@@ -98,8 +100,8 @@ export default defineConfig({
       collection: 'posts',
       type: 'detail',
       loader: async ({ params, pool }) => {
-        const post = await pool`SELECT * FROM posts WHERE slug = ${params.slug}`
-        return { data: { post: post[0] } }
+        const post = await pool.sql`SELECT * FROM posts WHERE slug = ${params.slug ?? ''}`
+        return { data: { post: post[0] ?? null } }
       }
     },
     {
@@ -130,21 +132,25 @@ That config gives you: `posts` and `users` tables in Postgres, a server-rendered
 
 ## Quick Start
 
+You need Node 22 or newer and a running Postgres 16 (`docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16` works).
+
 ```bash
 npx @valencets/valence init my-site
 cd my-site
-pnpm dev
+npm run user:create   # your admin login
+npm run dev
 ```
 
 The init wizard walks you through:
 
-- **Database** -- name, user, password (creates the DB and runs migrations)
-- **Admin user** -- email + password for the admin panel (role set to `admin`)
-- **Seed data** -- optional sample post to start with
-- **Framework** -- plain HTML templates, Astro, or bring your own
+- **Database** -- host, port, name, user, password. Init creates `<name>` and `<name>_dev` over SQL (no `createdb` needed) and runs migrations on both
+- **Seed data** -- optional welcome post, in both databases
+- **Framework** -- plain HTML templates, Astro (adds the `astro` dependency; wiring it up is yours), or bring your own
 - **Git** -- initializes a repo with the first commit
 
-Init also generates a `src/` directory with Feature-Sliced Design structure, typed entity interfaces, and API clients derived from your collections. Pass `--yes` to skip prompts and accept defaults (useful for CI).
+Init does not create a user. `valence user:create` does: it asks for email, password (hidden) and name, or reads them from piped stdin one per line, and gives the user the `admin` role. It writes to `<name>_dev` unless `NODE_ENV=production`.
+
+Init also generates a `src/` directory with Feature-Sliced Design structure, typed entity interfaces, and API clients derived from your collections. Pass `--yes` to skip prompts and accept defaults (useful for CI). `valence <command> --help` describes each command.
 
 By default, generated apps assume local Postgres with `DB_PASSWORD=postgres`. If you need TLS, set:
 
@@ -154,7 +160,7 @@ By default, generated apps assume local Postgres with `DB_PASSWORD=postgres`. If
 
 `verify-ca` and `verify-full` require a root certificate.
 
-Open `http://localhost:3000/admin` to sign in. Open `http://localhost:3000` for the landing page.
+Open `http://localhost:3000/admin` to sign in with the user from `user:create`. Open `http://localhost:3000` for the site. See [Using Valence](../../docs/USING-VALENCE.md) for the whole app lifecycle.
 
 ## What You Get
 
@@ -175,6 +181,7 @@ Open `http://localhost:3000/admin` to sign in. Open `http://localhost:3000` for 
 - **Server-rendered admin** at `/admin`. HTML forms, CSRF protection, session auth with Argon2id. Login page with proper error handling.
 - **Rich text editor**. Tiptap-powered editor (ProseMirror) with heading, list, blockquote, link, code, divider, and code block formatting. Slash command menu for block insertion.
 - **Draft versioning**. Enable `versions: { drafts: true }` on a collection for publish/unpublish workflow with revision history and diff view.
+- **Scheduled publish**. `valence dev` and `valence start` publish a draft once its `publish_at` has passed, checking every 60 s. Turn it off with `scheduledPublish: { enabled: false }` in `valence.config.ts` (for example when another process publishes), or set the interval with `scheduledPublish: { intervalMs }` (1000 to 86 400 000, one second to one day). Schedule a draft with `publish_at` over REST (`POST ?draft=true`, `PATCH ?draft=true`) or the admin's "Publish at (UTC)" input; the rules are in the cms README under Drafts.
 - **Autosave**. Automatic draft saving with visual indicator via the `<val-autosave>` component.
 - **Live preview**. Split-pane editor with real-time preview iframe, communicating via postMessage protocol.
 - **Bulk operations**. Select multiple documents in list view for bulk delete, publish, or unpublish.
@@ -192,8 +199,8 @@ Open `http://localhost:3000/admin` to sign in. Open `http://localhost:3000` for 
 
 - **Page routing**. `src/pages/` maps to URL paths. List + detail page templates scaffold per collection.
 - **Routes with loaders**. Define typed routes in config with `loader` functions that fetch data server-side and inject it into the page.
-- **Routes with actions**. Handle form submissions with `action` functions that return redirects or field-level errors.
-- **onServer hook**. Access the raw Node.js `http.Server`, database pool, CMS instance, and `registerRoute` for custom endpoints, WebSocket upgrade handlers, or middleware.
+- **Routes with actions**. Handle form submissions with `action` functions that return redirects or field-level errors. Form posts are read up to `server.maxBodyBytes` (default 1 MB, `DEFAULT_ACTION_MAX_BODY_BYTES`); a larger post, or a `Content-Length` above the cap, gets 413 and the action does not run. A post whose connection drops before the body ends is dropped too, without running the action.
+- **onServer hook**. Access the raw Node.js `http.Server`, database pool, CMS instance, `registerRoute` for custom endpoints, WebSocket upgrade handlers, or middleware, and `readStoreState` to read a caller's store state inside those handlers (loaders and actions get `ctx.readStoreState` too).
 - **Typed route helpers**. Auto-generated route types with `extractParams` for type-safe URL building.
 - **View transitions**. Built-in view transition presets for smooth page navigation.
 
@@ -239,7 +246,7 @@ Valence includes a complete, privacy-respecting analytics pipeline that runs ent
    </button>
    ```
 
-2. The client library captures user intent events in a **pre-allocated ring buffer** (zero allocation in the hot path) and auto-flushes via `navigator.sendBeacon()` every 30 seconds.
+2. The client library captures user intent events in a **pre-allocated ring buffer** (zero allocation in the hot path) and auto-flushes via `navigator.sendBeacon()` every 10 seconds by default.
 
 3. The server ingests beacon payloads, stores raw events, and aggregates them into **daily summaries** -- sessions, pageviews, conversions, top pages, top referrers, device breakdowns.
 
@@ -259,7 +266,7 @@ Valence includes a complete, privacy-respecting analytics pipeline that runs ent
 | **@valencets/cms** | Schema engine. `collection()` + `field.*` produces tables, validators, REST API, admin UI, auth, media, image processing. Rich text via Tiptap (ProseMirror). | [tiptap](https://tiptap.dev), [argon2](https://github.com/ranisalt/node-argon2), [sharp](https://github.com/lovell/sharp), [zod](https://github.com/colinhacks/zod), [@valencets/resultkit](https://www.npmjs.com/package/@valencets/resultkit) |
 | **@valencets/graphql** | Auto-generated GraphQL schema + resolvers from CMS collections. | [graphql](https://github.com/graphql/graphql-js), [@valencets/resultkit](https://www.npmjs.com/package/@valencets/resultkit) |
 | **@valencets/telemetry** | Beacon ingestion, event storage, daily summaries, fleet aggregation. | [postgres](https://github.com/porsager/postgres), [@valencets/resultkit](https://www.npmjs.com/package/@valencets/resultkit) |
-| **@valencets/valence** | CLI + FSD scaffold + entity codegen + route types. `valence init`, `valence dev`, `valence migrate`, `valence build`. | [tsx](https://github.com/privatenumber/tsx), [zod](https://github.com/colinhacks/zod), [@valencets/resultkit](https://www.npmjs.com/package/@valencets/resultkit) |
+| **@valencets/valence** | CLI + FSD scaffold + entity codegen + route types. `valence init`, `valence dev`, `valence migrate`, `valence migrate:generate`, `valence build`. | [tsx](https://github.com/privatenumber/tsx), [zod](https://github.com/colinhacks/zod), [@valencets/resultkit](https://www.npmjs.com/package/@valencets/resultkit) |
 | **@valencets/plugin-seo** | SEO field injection and auto-title hook. | none (peer dep on cms) |
 | **@valencets/plugin-nested-docs** | Tree structures with breadcrumb computation. | none (peer dep on cms) |
 | **@valencets/plugin-cloud-storage** | S3-compatible media storage adapter. | [@aws-sdk/client-s3](https://github.com/aws/aws-sdk-js-v3), [@valencets/resultkit](https://www.npmjs.com/package/@valencets/resultkit) |

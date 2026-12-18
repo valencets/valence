@@ -45,39 +45,53 @@ export function batch<T> (fn: () => T): T {
 // All notifications go through a single queue to avoid recursive snapshot allocations.
 // Subscribers are collected into the queue and flushed once per microtask or batch.
 
-let notifyDepth = 0
 const MAX_NOTIFY_DEPTH = 100
 let pendingNotify: Set<() => void> | null = null
 
+function warnLoop (): void {
+  if (typeof console !== 'undefined') {
+    console.warn('@valencets/reactive: maximum notify depth exceeded (possible infinite signal loop)')
+  }
+}
+
+// Computed dirty-markers are propagated eagerly (marking is cheap and cannot cycle: a
+// computed that is already dirty stops the walk). Only effects are queued, so by the time
+// any effect runs every computed downstream of the write already knows it is stale.
+const computedMarkers = new WeakSet<() => void>()
+
 function enqueue (subscribers: Set<() => void>): void {
+  // Nothing to notify: skip the pending-set allocation below, which made a plain write
+  // to an unread signal about 1.4x slower than at the first release.
+  if (subscribers.size === 0) return
   if (batchDepth > 0) {
     for (const fn of subscribers) {
-      batchQueue.add(fn)
+      if (computedMarkers.has(fn)) fn()
+      else batchQueue.add(fn)
     }
     return
   }
-  // If we're already inside a notify, collect into pending set (avoids snapshot allocation)
+  // Already inside a notify: collect into the pending set (avoids snapshot allocation)
   if (pendingNotify !== null) {
     for (const fn of subscribers) {
-      pendingNotify.add(fn)
+      if (computedMarkers.has(fn)) fn()
+      else pendingNotify.add(fn)
     }
     return
   }
-  if (++notifyDepth > MAX_NOTIFY_DEPTH) {
-    notifyDepth = 0
-    if (typeof console !== 'undefined') {
-      console.warn('@valencets/reactive: maximum notify depth exceeded (possible infinite signal loop)')
-    }
-    return
-  }
-  // Process subscribers — new notifications during processing go to pendingNotify
   pendingNotify = new Set()
-  const snapshot = [...subscribers]
-  for (const fn of snapshot) {
-    fn()
+  for (const fn of subscribers) {
+    if (computedMarkers.has(fn)) fn()
+    else pendingNotify.add(fn)
   }
-  // Drain pending until empty
+  // Drain pending until empty. Nested writes land here rather than recursing, so this
+  // pass count is the only place a signal cycle can be detected.
+  let passes = 0
   while (pendingNotify.size > 0) {
+    if (++passes > MAX_NOTIFY_DEPTH) {
+      pendingNotify.clear()
+      warnLoop()
+      break
+    }
     const next = [...pendingNotify]
     pendingNotify.clear()
     for (const fn of next) {
@@ -85,7 +99,6 @@ function enqueue (subscribers: Set<() => void>): void {
     }
   }
   pendingNotify = null
-  notifyDepth--
 }
 
 // --- untracked() ---
@@ -202,6 +215,7 @@ export function computed<T> (fn: () => T, options?: SignalOptions<T>): ReadonlyS
     state = ComputedState.DIRTY
     enqueue(subscribers)
   }
+  computedMarkers.add(markDirty)
 
   const obj: ReadonlySignal<T> = {
     get value (): T {

@@ -8,6 +8,14 @@ const TEST_PG_PORT = Number(process.env.PGPORT ?? '55432')
 const TEST_PG_USER = process.env.PGUSER ?? 'postgres'
 const TEST_PG_PASSWORD = process.env.PGPASSWORD ?? 'postgres'
 
+/**
+ * Timeout for test hooks that create or drop a database. Each CREATE or DROP DATABASE forces an
+ * immediate checkpoint; with every file making its own database they queue, and on a loaded
+ * machine one took 64 s, so vitest's 10 s default (or 15-30 s) failed whole files after every
+ * test had passed.
+ */
+export const DB_HOOK_TIMEOUT_MS = 120_000
+
 function getPgPort (): number {
   if (Number.isNaN(TEST_PG_PORT)) {
     throw new Error(`Invalid PGPORT: ${process.env.PGPORT ?? '<unset>'}`)

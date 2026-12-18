@@ -13,6 +13,9 @@ export function createEntityStore(name: string): EntityStore;
 // @public
 export function createTokenSheet(cssText: string): CSSStyleSheet;
 
+// @public (undocumented)
+export type DarkThemeToken = typeof THEME_TOKENS_DARK[number];
+
 // @public
 export const darkTokenSheet: CSSStyleSheet;
 
@@ -74,6 +77,12 @@ export function registerAll(): void;
 // @public (undocumented)
 export function resolveSpace(value: string | null): string;
 
+// @public
+export const THEME_TOKENS_DARK: readonly ["color-bg", "color-bg-elevated", "color-bg-muted", "color-text", "color-text-muted", "color-border"];
+
+// @public
+export const THEME_TOKENS_REQUIRED: readonly ["color-bg", "color-bg-elevated", "color-bg-muted", "color-text", "color-text-muted", "color-text-inverted", "color-primary", "color-primary-hover", "color-primary-text", "color-error", "color-success", "color-warning", "color-border", "color-border-focus", "focus-ring"];
+
 // Warning: (ae-forgotten-export) The symbol "ThemeManagerImpl" needs to be exported by the entry point index.d.ts
 //
 // @public (undocumented)
@@ -88,6 +97,9 @@ export const ThemeMode: {
 
 // @public (undocumented)
 export type ThemeMode = typeof ThemeMode[keyof typeof ThemeMode];
+
+// @public (undocumented)
+export type ThemeToken = typeof THEME_TOKENS_REQUIRED[number];
 
 // @public (undocumented)
 export const TOKEN_PREFIX: "val";
@@ -324,6 +336,9 @@ export class ValHeading extends ValElement {
     // (undocumented)
     static observedAttributes: string[];
 }
+
+// @public
+export function validateTheme(): ReadonlyArray<string>;
 
 // @public (undocumented)
 export class ValInput extends ValFormElement {

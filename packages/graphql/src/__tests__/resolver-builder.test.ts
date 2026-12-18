@@ -101,6 +101,24 @@ describe('buildCollectionResolvers', () => {
       expect(api.find).toHaveBeenCalledWith(expect.objectContaining({ page: 2, perPage: 10 }))
     })
 
+    it('list resolver paginates by default like REST (page 1, 25 per page) (#397)', async () => {
+      const api = makeMockApi()
+      const resolvers = buildCollectionResolvers(api, [postsCollection])
+      const listResolver = resolvers['posts']?.queries['posts']
+      await listResolver?.({}, {}, {}, {} as never)
+      expect(api.find).toHaveBeenCalledWith(expect.objectContaining({ page: 1, perPage: 25 }))
+    })
+
+    it('list resolver caps limit at 100 and clamps page and limit to at least 1 (#397)', async () => {
+      const api = makeMockApi()
+      const resolvers = buildCollectionResolvers(api, [postsCollection])
+      const listResolver = resolvers['posts']?.queries['posts']
+      await listResolver?.({}, { page: 3, limit: 100_000 }, {}, {} as never)
+      expect(api.find).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3, perPage: 100 }))
+      await listResolver?.({}, { page: -4, limit: 0 }, {}, {} as never)
+      expect(api.find).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, perPage: 1 }))
+    })
+
     it('list resolver passes search arg to api.find', async () => {
       const api = makeMockApi()
       const resolvers = buildCollectionResolvers(api, [postsCollection])

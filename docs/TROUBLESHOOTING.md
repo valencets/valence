@@ -11,8 +11,8 @@ Common issues and fixes. This document grows over time.
 **Fix**: `pnpm build` runs `pnpm -r run build`, which respects workspace dependency order. If you are building a single package, ensure its dependencies are built first:
 
 ```bash
-# Build a specific package and its dependencies
-pnpm build --filter=@valencets/telemetry
+# Build a specific package and its dependencies (the trailing ... selects the dependencies)
+pnpm --filter=@valencets/telemetry... build
 ```
 
 The dependency graph:
@@ -24,7 +24,7 @@ store               (reactive, @valencets/resultkit, zod)
 telemetry           (core, db, @valencets/resultkit, postgres)
 cms                 (core, db, telemetry, reactive, ui, argon2, sharp, tiptap, zod)
 graphql, plugin-*   (cms)
-valence             (everything above + esbuild, tsx)
+valence             (cms, core, db, reactive, store, telemetry, ui + esbuild, tsx, zod)
 ```
 
 `pnpm build` resolves the topological order automatically.
@@ -33,7 +33,7 @@ valence             (everything above + esbuild, tsx)
 
 **Symptom**: `git commit` is rejected by the Husky pre-commit hook.
 
-**Cause**: The pre-commit hook runs `pnpm lint`, which enforces Neostandard rules via ESLint 9.
+**Cause**: The pre-commit hook runs `pnpm exec lint-staged` on staged files only: `eslint --fix` and `scripts/check-banned-patterns.sh` for code files, `sh -n` for `.husky/*`, `bash -n` for `scripts/*.sh`. The `commit-msg` hook then checks the message format and the TDD sequence.
 
 **Fix**:
 1. Read the error message -- it tells you which rule was violated, in which file, at which line
@@ -45,10 +45,11 @@ You can run the same checks directly:
 ```bash
 pnpm exec eslint path/to/file.ts --fix
 bash scripts/check-banned-patterns.sh
-bash -n .husky/pre-commit .husky/pre-push .husky/commit-msg scripts/*.sh
+for f in .husky/pre-commit .husky/pre-push .husky/commit-msg; do sh -n "$f"; done
+for f in scripts/*.sh; do bash -n "$f"; done
 ```
 
-`git push` runs the heavier `pre-push` gate: `pnpm validate && pnpm test:smoke`.
+`git push` runs the heavier `pre-push` gate: the branch TDD sequence check, `pnpm validate`, `pnpm check:patterns` and `pnpm test:smoke`.
 
 ### Common lint violations
 

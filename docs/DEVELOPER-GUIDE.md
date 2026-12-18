@@ -44,7 +44,7 @@ store               (reactive, @valencets/resultkit, zod)
 telemetry           (core, db, @valencets/resultkit, postgres)
 cms                 (core, db, telemetry, reactive, ui, argon2, sharp, tiptap, zod)
 graphql, plugin-*   (cms)
-valence             (everything above + esbuild, tsx)
+valence             (cms, core, db, reactive, store, telemetry, ui + esbuild, tsx, zod)
 ```
 
 Build order is topological; `pnpm build` (`pnpm -r run build`) resolves it automatically.
@@ -59,7 +59,7 @@ The `@valencets/db` package provides a migration runner for PostgreSQL schema ma
 NNN-kebab-description.sql
 ```
 
-Zero-padded 3-digit sequence number. The runner creates a `_migrations` tracking table to record which migrations have been applied.
+Zero-padded 3-digit sequence number by convention (the runner accepts any leading number and sorts numerically). The runner creates a `_migrations` tracking table to record which migrations have been applied.
 
 ### Usage
 
@@ -140,7 +140,7 @@ These fail code review. The hook chain enforces staged linting, shell syntax che
 | `throw new Error` | AV Rule 208: no exceptions | `err()` / `errAsync()` from @valencets/resultkit |
 | `try { }` | AV Rule 208: no try/catch | Result monads |
 | `switch (` | AV Rule 3: complexity | Static dictionary maps |
-| `enum Foo` | Banned keyword | `const Foo = [...] as const` |
+| `enum Foo` | Banned keyword | `const Foo = Object.freeze({ ... } as const)` plus a union type |
 | `.parse(` | Zod footgun | `.safeParse()` only |
 | `import React` | No VDOM in public code | Native Web Components |
 | `export default` | Named exports only | `export function/class/const` |
@@ -149,14 +149,14 @@ These fail code review. The hook chain enforces staged linting, shell syntax che
 
 ## Code Rules Quick Reference
 
-- **Named exports only** -- no default exports (except Web Component class registrations via `customElements.define`)
+- **Named exports only** -- no default exports (except tool config files that require one, such as `vitest.config.ts` or `eslint.config.js`)
 - **Barrel exports** -- every module directory has an `index.ts`
-- **File naming** -- `kebab-case.ts` for modules, `PascalCase.ts` for Web Component classes
+- **File naming** -- `kebab-case.ts` everywhere; Web Component files are named after their tag (`val-button.ts` exports `ValButton`)
 - **No inferred return types** on public functions -- always explicit
 - **Comments explain WHY**, not WHAT
 - **Error types** -- const union + interface pattern: `const FooErrorCode = { ... } as const` + `interface FooError { code, message }`
 - **Fetchers** -- `ResultAsync.fromPromise()` from @valencets/resultkit
-- **Commit format** -- `type(scope): description` (see [GETTING-STARTED.md](./GETTING-STARTED.md))
+- **Commit format** -- `type(scope): description` (see [CONTRIBUTING.md](../CONTRIBUTING.md) and the TDD convention above)
 
 ## Further Reading
 

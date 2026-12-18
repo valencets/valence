@@ -57,6 +57,7 @@ run_step "Lint" pnpm lint
 run_step "Banned patterns" pnpm check:patterns
 run_step "Typecheck" pnpm build
 run_step "Bundle size" pnpm check:size
+run_step "Doc snippets" pnpm check:docs
 run_step "Security audit" pnpm audit --audit-level=high
 run_step "API review" pnpm api:check
 run_step "Unit tests" pnpm test

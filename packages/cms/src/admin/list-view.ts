@@ -1,11 +1,14 @@
 import { fromThrowable } from '@valencets/resultkit'
 import type { CollectionConfig } from '../schema/collection.js'
 import type { FieldConfig, SelectFieldConfig, BooleanFieldConfig } from '../schema/field-types.js'
+import { hasLocalizedFields } from '../schema/field-utils.js'
 import { escapeHtml } from './escape.js'
+import { formatDateValue } from './format-date.js'
 
+// Date and timestamp columns come back from Postgres as Date objects
 export interface DocumentRow {
   readonly id: string
-  readonly [key: string]: string | number | boolean | null
+  readonly [key: string]: string | number | boolean | Date | null
 }
 
 export interface ListViewPagination {
@@ -34,11 +37,31 @@ export interface ListViewArgs {
   readonly csrfToken?: string | undefined
 }
 
+/** The locale the list shows, when the collection is localized and the admin has locales. */
+function activeLocale (args: ListViewArgs): string | null {
+  if (args.localeConfig === undefined || !hasLocalizedFields(args.col.fields)) return null
+  return args.localeConfig.currentLocale
+}
+
+function localeHiddenInput (args: ListViewArgs): string {
+  const locale = activeLocale(args)
+  return locale === null ? '' : `<input type="hidden" name="locale" value="${escapeHtml(locale)}">`
+}
+
+function editHref (args: ListViewArgs, safeSlug: string, safeId: string): string {
+  const locale = activeLocale(args)
+  const query = locale === null ? '' : `?locale=${escapeHtml(encodeURIComponent(locale))}`
+  return `/admin/${safeSlug}/${safeId}/edit${query}`
+}
+
 function baseParams (args: ListViewArgs): Record<string, string> {
   const p: Record<string, string> = {}
+  const locale = activeLocale(args)
+  if (locale !== null) p.locale = locale
   if (args.query) p.q = args.query
   if (args.sort) p.sort = args.sort
   if (args.dir) p.dir = args.dir
+  if (args.viewMode === 'grid') p.view = 'grid'
   if (args.filters) {
     for (const [k, v] of Object.entries(args.filters)) {
       if (v) p[k] = v
@@ -58,7 +81,7 @@ function buildQuery (base: Record<string, string>, overrides: Record<string, str
 
 function renderSearchBar (args: ListViewArgs): string {
   const val = escapeHtml(args.query ?? '')
-  return `<form method="GET" class="list-search">
+  return `<form method="GET" class="list-search">${localeHiddenInput(args)}
   <input type="search" name="q" value="${val}" placeholder="Search\u2026" class="form-input">
   <button type="submit" class="btn btn-primary">Search</button>
 </form>`
@@ -81,7 +104,7 @@ function renderSelectFilter (args: ListViewArgs, f: SelectFieldConfig): string {
     return `<option value="${escapeHtml(o.value)}"${sel}>${escapeHtml(o.label)}</option>`
   }).join('')
   return `<label class="list-filter-label">${escapeHtml(f.label ?? f.name)}
-  <select name="${name}" class="form-select" onchange="this.form.submit()">
+  <select name="${escapeHtml(name)}" class="form-select" data-autosubmit>
     <option value="">All</option>
     ${options}
   </select>
@@ -133,7 +156,7 @@ function renderFilters (args: ListViewArgs): string {
     if (f.type === 'boolean') parts.push(renderBooleanFilter(args, f))
   }
   if (parts.length === 0) return ''
-  return `<form method="GET" class="list-filters">${parts.join('\n')}</form>`
+  return `<form method="GET" class="list-filters">${localeHiddenInput(args)}${parts.join('\n')}</form>`
 }
 
 function paginationLink (label: string, page: number, args: ListViewArgs, disabled: boolean): string {
@@ -155,7 +178,7 @@ function renderPagination (args: ListViewArgs): string {
   return `<nav class="pagination">
   ${first}
   ${prev}
-  <span class="pagination-info">Page ${p.page} of ${p.totalPages}</span>
+  <span class="pagination-info">Page ${escapeHtml(String(p.page))} of ${escapeHtml(String(p.totalPages))}</span>
   ${next}
   ${last}
 </nav>`
@@ -172,29 +195,35 @@ function safeParseJson (str: string): Record<string, string> | null {
 function renderLocaleSelector (args: ListViewArgs): string {
   const config = args.localeConfig
   if (!config) return ''
-  const hasLocalizedFields = args.col.fields.some(f => f.localized)
-  if (!hasLocalizedFields) return ''
+  if (!hasLocalizedFields(args.col.fields)) return ''
 
   const options = config.locales.map(l => {
     const sel = l.code === config.currentLocale ? ' selected' : ''
     return `<option value="${escapeHtml(l.code)}"${sel}>${escapeHtml(l.label)}</option>`
   }).join('')
 
-  return `<select name="locale" class="form-select locale-selector" onchange="var p=new URLSearchParams(window.location.search);p.set('locale',this.value);window.location.search=p.toString()">
+  return `<select name="locale" class="form-select locale-selector">
     ${options}
   </select>`
 }
 
-function resolveCellValue (raw: string | number | boolean | null, localized: boolean | undefined, localeConfig: ListViewLocaleConfig | undefined): string {
-  if (localized && localeConfig && raw !== null && raw !== undefined) {
-    if (typeof raw === 'string') {
-      const parsed = safeParseJson(raw)
-      if (parsed !== null) {
-        return String(parsed[localeConfig.currentLocale] ?? '')
-      }
+function resolveRawCell (raw: string | number | boolean | Date | null, localized: boolean | undefined, localeConfig: ListViewLocaleConfig | undefined): string | number | boolean | Date | null {
+  if (localized && localeConfig && typeof raw === 'string') {
+    const parsed = safeParseJson(raw)
+    // Only a locale map; a title that is itself JSON text ("2024", "[1]") shows as written
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return String(parsed[localeConfig.currentLocale] ?? '')
     }
   }
-  return String(raw ?? '')
+  return raw
+}
+
+function resolveCellValue (raw: string | number | boolean | Date | null, f: FieldConfig, localeConfig: ListViewLocaleConfig | undefined): string {
+  const value = resolveRawCell(raw, f.localized, localeConfig)
+  if (value instanceof Date || (f.type === 'date' && typeof value === 'string' && value !== '')) {
+    return formatDateValue(value)
+  }
+  return String(value ?? '')
 }
 
 function resolveDisplayFields (args: ListViewArgs): readonly FieldConfig[] {
@@ -261,7 +290,7 @@ function renderTable (args: ListViewArgs): string {
   }).join('')
   const rows = docs.map(doc => {
     const cells = displayFields.map(f => {
-      const cellValue = resolveCellValue(doc[f.name] ?? null, f.localized, args.localeConfig)
+      const cellValue = resolveCellValue(doc[f.name] ?? null, f, args.localeConfig)
       return `<td>${escapeHtml(cellValue)}</td>`
     }).join('')
     const safeId = escapeHtml(doc.id)
@@ -270,7 +299,7 @@ function renderTable (args: ListViewArgs): string {
       ? `<td><span class="status-badge status-${escapeHtml(String(doc._status ?? 'draft'))}">${doc._status === 'published' ? 'Published' : 'Draft'}</span></td>`
       : ''
     const rowCheck = `<td><input type="checkbox" name="ids" value="${safeId}" class="bulk-row-check"></td>`
-    return `<tr>${rowCheck}<td><a href="/admin/${safeSlug}/${safeId}/edit">${safeId.slice(0, 8)}\u2026</a></td>${cells}${statusCell}<td class="actions-cell"><a href="/admin/${safeSlug}/${safeId}/edit" class="action-link">Edit</a></td></tr>`
+    return `<tr>${rowCheck}<td><a href="${editHref(args, safeSlug, safeId)}">${safeId.slice(0, 8)}\u2026</a></td>${cells}${statusCell}<td class="actions-cell"><a href="${editHref(args, safeSlug, safeId)}" class="action-link">Edit</a></td></tr>`
   }).join('\n')
   const tableHtml = `<table>
   <thead><tr><th><input type="checkbox" class="bulk-select-all"></th><th>ID</th>${headerCells}${statusHeader}<th>Actions</th></tr></thead>

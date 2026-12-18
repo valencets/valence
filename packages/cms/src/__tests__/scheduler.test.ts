@@ -101,4 +101,23 @@ describe('startPublishScheduler()', () => {
 
     handle.stop()
   })
+
+  // Node treats a setInterval delay above 2^31-1 ms (about 24.8 days) as 1 ms, so a long
+  // interval turned into one UPDATE per collection every millisecond.
+  it('does not run every millisecond when the interval is longer than the timer limit', async () => {
+    vi.useRealTimers()
+    const pool = makeMockPool()
+    const registry = createCollectionRegistry()
+    registry.register(collection({
+      slug: 'posts',
+      fields: [field.text({ name: 'title' })],
+      versions: { drafts: true }
+    }))
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined)
+    const handle = startPublishScheduler(pool, registry, 30 * 24 * 60 * 60 * 1000)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    handle.stop()
+    warn.mockRestore()
+    expect(getUnsafeCalls(pool)).toHaveLength(0)
+  })
 })
